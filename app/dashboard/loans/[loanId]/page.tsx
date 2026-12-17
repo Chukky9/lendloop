@@ -7,6 +7,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { ListSkeleton, PageHeader } from "@/components/states";
 import { LoanStatusBadge } from "@/components/StatusBadges";
+import { AutomationActivity } from "@/components/loans/AutomationActivity";
 import { MarkReturnedButton } from "@/components/loans/MarkReturnedButton";
 import { formatDate, formatRelative } from "@/lib/format";
 import { LOAN_STATUS } from "@/shared/constants";
@@ -45,7 +46,7 @@ export default function LoanDetailPage() {
           </>
         ) : null}
       </dl>
-      {/* The automation activity timeline (AutomationActivity) is added in phase C5. */}
+      <AutomationActivity loanId={loan._id} />
       <p className="mt-6 text-sm">
         <Link href="/dashboard/requests" className="text-primary underline-offset-4 hover:underline">
           Back to my requests

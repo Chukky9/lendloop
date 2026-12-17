@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { api } from "../convex/_generated/api";
-import { LOAN_STATUS, ROLE } from "../shared/constants";
+import { LIMITS, LOAN_STATUS, RECIPIENT_ROLE, ROLE } from "../shared/constants";
 import {
   allAuditLogs,
   allEvents,
@@ -76,6 +76,30 @@ describe("loans queries", () => {
       expect(row).toMatchObject({ _id: loan, isOverdue: false });
     }
     expect(await errorCode(t.withIdentity(identity({ subject: "other" })).query(api.loans.get, { loanId: loan }))).toBe("FORBIDDEN");
+  });
+
+  it("listMine narrows by role and status on the server, so borrower loans can't crowd out lender loans", async () => {
+    const t = setup();
+    const me = await insertUser(t, { subject: "me" });
+    const other = await insertUser(t, { subject: "other" });
+    const myTool = await insertTool(t, me);
+    const theirTool = await insertTool(t, other);
+    const lent = await insertLoan(t, { toolId: myTool, borrowerId: other, lenderId: me, startDate: dayOffset(0), dueDate: dayOffset(3) });
+    for (let i = 0; i < LIMITS.listPageSize + 5; i++) {
+      await insertLoan(t, { toolId: theirTool, borrowerId: me, lenderId: other, startDate: dayOffset(0), dueDate: dayOffset(1), returned: true });
+    }
+    const asMe = t.withIdentity(identity({ subject: "me" }));
+
+    const all = await asMe.query(api.loans.listMine, {});
+    expect(all).toHaveLength(LIMITS.listPageSize);
+    expect(all.some((l) => l._id === lent)).toBe(false);
+
+    const lending = await asMe.query(api.loans.listMine, { role: RECIPIENT_ROLE.lender, status: LOAN_STATUS.active });
+    expect(lending.map((l) => l._id)).toEqual([lent]);
+    expect(lending[0].myRole).toBe(RECIPIENT_ROLE.lender);
+
+    expect(await asMe.query(api.loans.listMine, { role: RECIPIENT_ROLE.borrower, status: LOAN_STATUS.active })).toHaveLength(0);
+    expect(await asMe.query(api.loans.listMine, { role: RECIPIENT_ROLE.borrower })).toHaveLength(LIMITS.listPageSize);
   });
 
   it("automation.listForLoan returns activity newest first for participants only", async () => {

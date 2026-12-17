@@ -9,6 +9,7 @@ import {
   type RecipientRole,
 } from "../../shared/constants";
 import { recordAudit } from "./audit";
+import { idempotencyKeys } from "./idempotency";
 
 /**
  * Outbound notification seam (docs/PLAN.md §5.2).
@@ -49,7 +50,8 @@ export const outboxDispatcher: AutomationDispatcher = {
       updatedAt: now,
     });
     // Idempotency key is derived from the row id, so fill it right after insert.
-    await ctx.db.patch(eventId, { idempotencyKey: `event:${eventId}` });
+    const idempotencyKey = idempotencyKeys.event(eventId);
+    await ctx.db.patch(eventId, { idempotencyKey });
     await recordAudit(ctx, {
       actorType: AUDIT_ACTOR.system,
       action: "integration.event_queued",
@@ -64,7 +66,7 @@ export const outboxDispatcher: AutomationDispatcher = {
         recipientRole: input.recipientRole,
         status: INTEGRATION_EVENT_STATUS.pending,
       },
-      correlationId: `event:${eventId}`,
+      correlationId: idempotencyKey,
       at: now,
     });
     await this.scheduleDispatch(ctx, eventId);

@@ -135,6 +135,14 @@ export const AUTOMATION_KIND = lookupByValue(AUTOMATION_KINDS);
 export const AUTOMATION_STATUS = lookupByValue(AUTOMATION_STATUSES);
 export const AUTOMATION_SOURCE = lookupByValue(AUTOMATION_SOURCES);
 
+/** Results n8n may report through the reminder write-back (docs/PLAN.md §13.2). */
+export const REMINDER_RESULT_STATUSES = [AUTOMATION_STATUS.sent, AUTOMATION_STATUS.failed] as const;
+export type ReminderResultStatus = (typeof REMINDER_RESULT_STATUSES)[number];
+
+/** Results n8n may report through the event status callback (docs/PLAN.md §13.3). */
+export const EVENT_RESULT_STATUSES = [AUTOMATION_STATUS.sent, AUTOMATION_STATUS.failed, AUTOMATION_STATUS.skipped] as const;
+export type EventResultStatus = (typeof EVENT_RESULT_STATUSES)[number];
+
 /** Derived availability shown in the UI (not stored). */
 export const AVAILABILITIES = ["available", "on_loan"] as const;
 export type Availability = (typeof AVAILABILITIES)[number];
@@ -169,4 +177,16 @@ export const HMAC = {
   idempotencyHeader: "x-lendloop-idempotency-key",
   signaturePrefix: "v1=",
   toleranceSeconds: 300,
+} as const;
+
+/** Signed HTTP endpoints called by n8n (docs/PLAN.md §13). */
+export const INTEGRATION = {
+  paths: {
+    overdueLoans: "/integrations/loans/overdue",
+    reminders: "/integrations/reminders",
+    eventStatus: "/integrations/events/status",
+  },
+  overdue: { defaultLimit: 100, maxLimit: 200, scanPageSize: 100, maxScanPages: 10 },
+  /** Max length of free-text fields (detail, workflow, executionId) accepted from n8n. */
+  maxFieldLength: 200,
 } as const;

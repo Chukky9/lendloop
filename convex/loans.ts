@@ -1,6 +1,6 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
-import type { Doc } from "./_generated/dataModel";
+import { mutation, query, type QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
   AUDIT_ACTOR,
   AUDIT_ENTITY,
@@ -8,6 +8,9 @@ import {
   LIMITS,
   LOAN_STATUS,
   RECIPIENT_ROLE,
+  RECIPIENT_ROLES,
+  type LoanStatus,
+  type RecipientRole,
 } from "../shared/constants";
 import { recordAudit } from "./lib/audit";
 import { assertCanActOnLoan, assertCanViewLoan, requireUser } from "./lib/authz";
@@ -16,6 +19,7 @@ import { loadUsers } from "./lib/loaders";
 import { log } from "./lib/logger";
 import { queueEvent } from "./lib/automation";
 import { isOverdue, todayUtc } from "./lib/dates";
+import { loanStatusValidator, recipientRoleValidator } from "./lib/validators";
 
 /** Allowed loan status transitions (docs/PLAN.md §10.2). */
 export const ALLOWED_LOAN_TRANSITIONS: Record<Doc<"loans">["status"], readonly Doc<"loans">["status"][]> = {
@@ -39,25 +43,38 @@ function loanView(loan: Doc<"loans">, today: string) {
   };
 }
 
-/** Signed-in: loans where the caller is lender or borrower, newest first. */
+/** The caller's loans in one role, newest first, via by_{role} or by_{role}_status. */
+async function loansInRole(
+  ctx: QueryCtx,
+  userId: Id<"users">,
+  role: RecipientRole,
+  status: LoanStatus | undefined,
+): Promise<Doc<"loans">[]> {
+  const loans = ctx.db.query("loans");
+  const query =
+    role === RECIPIENT_ROLE.lender
+      ? status === undefined
+        ? loans.withIndex("by_lender", (q) => q.eq("lenderId", userId))
+        : loans.withIndex("by_lender_status", (q) => q.eq("lenderId", userId).eq("status", status))
+      : status === undefined
+        ? loans.withIndex("by_borrower", (q) => q.eq("borrowerId", userId))
+        : loans.withIndex("by_borrower_status", (q) => q.eq("borrowerId", userId).eq("status", status));
+  return await query.order("desc").take(LIMITS.listPageSize);
+}
+
+/**
+ * Signed-in: loans where the caller is lender or borrower, newest first.
+ * Optional role and status narrow the read on the server, so each list is its own
+ * indexed query and one role's loans can't push the other's out of the page.
+ */
 export const listMine = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { role: v.optional(recipientRoleValidator), status: v.optional(loanStatusValidator) },
+  handler: async (ctx, args) => {
     const me = await requireUser(ctx);
-    const [asLender, asBorrower] = await Promise.all([
-      ctx.db
-        .query("loans")
-        .withIndex("by_lender", (q) => q.eq("lenderId", me._id))
-        .order("desc")
-        .take(LIMITS.listPageSize),
-      ctx.db
-        .query("loans")
-        .withIndex("by_borrower", (q) => q.eq("borrowerId", me._id))
-        .order("desc")
-        .take(LIMITS.listPageSize),
-    ]);
+    const roles = args.role === undefined ? RECIPIENT_ROLES : [args.role];
+    const lists = await Promise.all(roles.map((role) => loansInRole(ctx, me._id, role, args.status)));
     const byId = new Map<string, Doc<"loans">>();
-    for (const loan of [...asLender, ...asBorrower]) byId.set(loan._id, loan);
+    for (const loan of lists.flat()) byId.set(loan._id, loan);
     const loans = [...byId.values()]
       .sort((a, b) => b._creationTime - a._creationTime)
       .slice(0, LIMITS.listPageSize);

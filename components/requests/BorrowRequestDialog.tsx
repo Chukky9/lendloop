@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,11 @@ function rangeError(start: string, end: string): string | null {
 /** Date range + optional message. The server re-validates dates and overlap. */
 export function BorrowRequestDialog({ toolId, toolName, onLoan }: { toolId: Id<"tools">; toolName: string; onLoan: boolean }) {
   const today = todayUtc();
+  const fieldId = useId();
+  const startId = `${fieldId}-start`;
+  const endId = `${fieldId}-end`;
+  const messageId = `${fieldId}-message`;
+  const errorId = `${fieldId}-range-error`;
   const [open, setOpen] = useState(false);
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState(today);
@@ -65,9 +70,9 @@ export function BorrowRequestDialog({ toolId, toolName, onLoan }: { toolId: Id<"
           </DialogHeader>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-2">
-              <Label htmlFor="borrow-start">Start date</Label>
+              <Label htmlFor={startId}>Start date</Label>
               <Input
-                id="borrow-start"
+                id={startId}
                 type="date"
                 min={today}
                 value={startDate}
@@ -77,28 +82,28 @@ export function BorrowRequestDialog({ toolId, toolName, onLoan }: { toolId: Id<"
               />
             </div>
             <div className="flex flex-col gap-2">
-              <Label htmlFor="borrow-end">End date</Label>
+              <Label htmlFor={endId}>End date</Label>
               <Input
-                id="borrow-end"
+                id={endId}
                 type="date"
                 min={startDate || today}
                 value={endDate}
                 required
                 aria-invalid={error !== null}
-                aria-describedby={error ? "borrow-range-error" : undefined}
+                aria-describedby={error ? errorId : undefined}
                 onChange={(e) => setEndDate(e.target.value)}
               />
             </div>
           </div>
           {error ? (
-            <p id="borrow-range-error" role="alert" className="text-sm text-destructive">
+            <p id={errorId} role="alert" className="text-sm text-destructive">
               {error}
             </p>
           ) : null}
           <div className="flex flex-col gap-2">
-            <Label htmlFor="borrow-message">Message (optional)</Label>
+            <Label htmlFor={messageId}>Message (optional)</Label>
             <Textarea
-              id="borrow-message"
+              id={messageId}
               rows={3}
               maxLength={LIMITS.requestMessage.max}
               value={message}

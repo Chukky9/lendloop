@@ -23,11 +23,11 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 export default function IncomingRequestsPage() {
   const requests = useQuery(api.borrowRequests.listIncoming, {});
-  const loans = useQuery(api.loans.listMine);
-  // Both lists are already scoped to the caller and capped by the server.
+  // Lender-only active loans come from their own indexed query (loans.by_lender_status).
+  const lending = useQuery(api.loans.listMine, { role: RECIPIENT_ROLE.lender, status: LOAN_STATUS.active });
+  // Splits one caller-scoped, server-capped list into sections for display.
   const pending = requests?.filter((r) => r.status === REQUEST_STATUS.pending);
   const decided = requests?.filter((r) => r.status !== REQUEST_STATUS.pending);
-  const lending = loans?.filter((l) => l.myRole === RECIPIENT_ROLE.lender && l.status === LOAN_STATUS.active);
 
   return (
     <div className="flex flex-col gap-10">

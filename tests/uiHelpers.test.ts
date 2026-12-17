@@ -1,15 +1,32 @@
 import { describe, expect, it } from "vitest";
 import { ConvexError } from "convex/values";
 import { errorCode, errorMessage } from "../lib/errors";
-import { categoryLabel, conditionLabel, LOAN_STATUS_LABELS, REQUEST_STATUS_LABELS } from "../lib/labels";
+import {
+  automationActivityText,
+  categoryLabel,
+  conditionLabel,
+  LOAN_STATUS_LABELS,
+  REQUEST_STATUS_LABELS,
+} from "../lib/labels";
 import { formatDateRange } from "../lib/format";
-import { ERROR_CODES, LOAN_STATUSES, REQUEST_STATUSES, TOOL_CATEGORIES, TOOL_CONDITIONS } from "../shared/constants";
+import {
+  AUTOMATION_KIND,
+  AUTOMATION_KINDS,
+  AUTOMATION_STATUS,
+  AUTOMATION_STATUSES,
+  ERROR_CODES,
+  LOAN_STATUSES,
+  REQUEST_STATUSES,
+  TOOL_CATEGORIES,
+  TOOL_CONDITIONS,
+} from "../shared/constants";
 
 describe("lib/errors", () => {
-  it("uses the server message for app errors", () => {
-    const error = new ConvexError({ code: "CONFLICT", message: "Those dates overlap an existing loan." });
+  it("maps strictly by code and never shows server message text", () => {
+    const error = new ConvexError({ code: "CONFLICT", message: "Loan jd7abc overlaps request k17xyz." });
     expect(errorCode(error)).toBe("CONFLICT");
-    expect(errorMessage(error)).toBe("Those dates overlap an existing loan.");
+    expect(errorMessage(error)).not.toContain("jd7abc");
+    expect(errorMessage(error)).toBe(errorMessage(new ConvexError({ code: "CONFLICT", message: "" })));
   });
 
   it("falls back to a friendly message per code", () => {
@@ -35,6 +52,19 @@ describe("lib/labels", () => {
   it("labels every request and loan status", () => {
     for (const s of REQUEST_STATUSES) expect(REQUEST_STATUS_LABELS[s]).toBeTruthy();
     for (const s of LOAN_STATUSES) expect(LOAN_STATUS_LABELS[s]).toBeTruthy();
+  });
+});
+
+describe("automation activity text", () => {
+  it("reads like the timeline copy in the plan", () => {
+    expect(automationActivityText(AUTOMATION_KIND.overdue_reminder, AUTOMATION_STATUS.sent)).toBe("Reminder sent");
+    expect(automationActivityText(AUTOMATION_KIND.request_notification, AUTOMATION_STATUS.sent)).toBe("Notification sent");
+  });
+
+  it("covers every kind and status", () => {
+    for (const kind of AUTOMATION_KINDS) {
+      for (const status of AUTOMATION_STATUSES) expect(automationActivityText(kind, status)).toMatch(/^\S.+\S$/);
+    }
   });
 });
 

@@ -715,10 +715,14 @@ Indexes: `by_entity` [entityType, entityId], `by_actor` [actorUserId], `by_actio
 | Operation | Key | Stored in | Behaviour on repeat |
 |---|---|---|---|
 | Outbound request event | `event:{integrationEventId}` | `integrationEvents.idempotencyKey` | n8n dedupes notifications by this key; status callback is idempotent |
-| Reminder write-back | `reminder:{loanId}:{YYYY-MM-DD}` (UTC date) | `automationLogs.idempotencyKey` | returns `{ duplicate: true }`, no new row, no counter increment |
-| Event status callback | `status:{eventId}:{status}` or `run:{workflow}:{executionId}` for failures | `automationLogs.idempotencyKey` | returns duplicate |
+| Reminder write-back | `reminder:{loanId}:{YYYY-MM-DD}` (UTC date) | `automationLogs.idempotencyKey` | returns `{ duplicate: true }`, no new row, no counter increment, except the one-time `failed` → `sent` upgrade below |
+| Event status callback | `status:{eventId}:{status}` or `run:{encodeURIComponent(workflow)}:{encodeURIComponent(executionId)}` for failures | `automationLogs.idempotencyKey` | returns duplicate |
 
 Keys are sent in the `X-LendLoop-Idempotency-Key` header and are covered by the signature.
+
+Notes:
+- **Run key encoding.** The workflow and execution id in the run key are percent-encoded (`encodeURIComponent`) because idempotency keys travel in the `X-LendLoop-Idempotency-Key` HTTP header, which must be ASCII, and workflow names can contain non-ASCII characters (e.g. the en dash in "LendLoop – Overdue reminders"). n8n and Convex must build the key the same way. `convex/lib/idempotency.ts` is the single builder of every key format on the Convex side; n8n must reproduce it.
+- **Reminder upgrade exception.** If the stored reminder row is `failed` and a later call with the same key reports `sent` while the loan is still active, the existing row is upgraded once to `sent`: `reminderCount` goes up by 1, `lastReminderAt` and `lastReminderDate` are set, and a `reminder.recorded` audit row is written. It stays one row and is counted once. Every other repeat returns `{ duplicate: true }` with no change.
 
 ---
 
@@ -892,7 +896,7 @@ Base URL: `https://<deployment>.convex.site`. All endpoints require the HMAC hea
 { "loanId": "jd7...", "reminderDate": "2026-12-17", "status": "sent" }
 ```
 `status` ∈ `sent | failed`.
-- Behaviour: verify signature; validate body; key must equal `reminder:{loanId}:{reminderDate}` (else 400). If `automationLogs.by_idempotencyKey` has the key → `200 { "duplicate": true }`. Else insert automation log, and if `sent`: `reminderCount + 1`, `lastReminderAt = now`, `lastReminderDate = reminderDate`; audit `reminder.recorded` (actor integration). → `200 { "duplicate": false, "automationLogId": "..." }`.
+- Behaviour: verify signature; validate body; key must equal `reminder:{loanId}:{reminderDate}` (else 400). If `automationLogs.by_idempotencyKey` has the key → `200 { "duplicate": true }`. Exception (§9.8): if the stored row is `failed` and this call reports `sent` while the loan is still active, upgrade the existing row once to `sent`, increment `reminderCount` by 1, set `lastReminderAt` and `lastReminderDate`, write a `reminder.recorded` audit row, and return `200 { "duplicate": false, "automationLogId": "..." }`. It stays one row and is counted once. Else insert automation log, and if `sent`: `reminderCount + 1`, `lastReminderAt = now`, `lastReminderDate = reminderDate`; audit `reminder.recorded` (actor integration). → `200 { "duplicate": false, "automationLogId": "..." }`.
 - Unknown loan → 404. Loan not active → still recorded as `skipped` and returns 200 (so retries don't loop), with `{ "skipped": true }`.
 
 ### 13.3 `POST /integrations/events/status`
@@ -999,7 +1003,7 @@ Stored in `n8n/workflows/`. Names prefixed "LendLoop – ". Each workflow sets *
 ### 15.3 LendLoop – Error handler (`error-handler.json`)
 1. **Error Trigger**.
 2. **Set: minimal failure summary** — workflow name, execution id/url, last node, error message (truncate 200 chars).
-3. **Set: canonical** + **Crypto HMAC** (n8n→Convex), key `run:{workflowId}:{executionId}`.
+3. **Set: canonical** + **Crypto HMAC** (n8n→Convex), key `run:{encodeURIComponent(workflow)}:{encodeURIComponent(executionId)}` (percent-encoded parts, matching `convex/lib/idempotency.ts`; see §9.8).
 4. **HTTP Request: POST /integrations/events/status** with `kind: "error_report"`; Retry On Fail 3 × 5000 ms.
 5. Optional: log.
 

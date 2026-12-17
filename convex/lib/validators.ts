@@ -6,10 +6,12 @@ import {
   AUTOMATION_KINDS,
   AUTOMATION_SOURCES,
   AUTOMATION_STATUSES,
+  EVENT_RESULT_STATUSES,
   INTEGRATION_EVENT_STATUSES,
   INTEGRATION_EVENT_TYPES,
   LOAN_STATUSES,
   RECIPIENT_ROLES,
+  REMINDER_RESULT_STATUSES,
   REQUEST_STATUSES,
   ROLES,
   TOOL_CATEGORY_VALUES,
@@ -48,3 +50,5 @@ export const recipientRoleValidator = literalUnion(RECIPIENT_ROLES);
 export const auditActionValidator = literalUnion(AUDIT_ACTIONS);
 export const auditActorTypeValidator = literalUnion(AUDIT_ACTOR_TYPES);
 export const auditEntityTypeValidator = literalUnion(AUDIT_ENTITY_TYPES);
+export const reminderResultStatusValidator = literalUnion(REMINDER_RESULT_STATUSES);
+export const eventResultStatusValidator = literalUnion(EVENT_RESULT_STATUSES);

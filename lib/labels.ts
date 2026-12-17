@@ -1,4 +1,6 @@
 import {
+  AUTOMATION_KIND,
+  AUTOMATION_STATUS,
   AVAILABILITY,
   LOAN_STATUS,
   REQUEST_STATUS,
@@ -6,6 +8,8 @@ import {
   TOOL_CATEGORIES,
   TOOL_CONDITIONS,
   TOOL_STATUS,
+  type AutomationKind,
+  type AutomationStatus,
   type Availability,
   type LoanStatus,
   type RequestStatus,
@@ -49,3 +53,22 @@ export const ROLE_LABELS: Record<Role, string> = {
   [ROLE.user]: "User",
   [ROLE.admin]: "Admin",
 };
+
+export const AUTOMATION_KIND_LABELS: Record<AutomationKind, string> = {
+  [AUTOMATION_KIND.request_notification]: "Notification",
+  [AUTOMATION_KIND.overdue_reminder]: "Reminder",
+  [AUTOMATION_KIND.overdue_run]: "Overdue check",
+  [AUTOMATION_KIND.error_report]: "Automation error",
+};
+
+export const AUTOMATION_STATUS_LABELS: Record<AutomationStatus, string> = {
+  [AUTOMATION_STATUS.queued]: "queued",
+  [AUTOMATION_STATUS.sent]: "sent",
+  [AUTOMATION_STATUS.failed]: "failed",
+  [AUTOMATION_STATUS.skipped]: "skipped",
+};
+
+/** "Reminder sent", "Notification failed", ... (the time is appended by the caller). */
+export function automationActivityText(kind: AutomationKind, status: AutomationStatus): string {
+  return `${AUTOMATION_KIND_LABELS[kind]} ${AUTOMATION_STATUS_LABELS[status]}`;
+}
