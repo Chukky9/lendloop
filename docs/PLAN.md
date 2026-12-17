@@ -4,7 +4,7 @@ This document is the single source of truth for building **LendLoop**, a take-ho
 
 - **Spec sources:** the candidate's RTF write-up of the assignment and the live listing at https://remotive.com/remote-jobs/software-development/full-stack-developer-2091165 (checked 2026-12-17; the take-home text is identical in both).
 - **Delivery model:** implementation happens in phases. Each phase is reviewed before it is committed. Working rules for the implementer are in [docs/WORKFLOW.md](./WORKFLOW.md).
-- **Phasing:** **core phases C1–C6** are implemented now. **Deferred phases D1–D3** (n8n workflows, docker-compose, tunnel, workflow exports) are done later, after an n8n instance exists. The core phases still build and test the Convex side of the n8n integration as clearly marked seams (see §5).
+- **Phasing:** **core phases C1–C6** are implemented now. **Deferred phases D1–D3** (n8n workflows, workflow exports) are done later, on n8n Cloud. The core phases still build and test the Convex side of the n8n integration as clearly marked seams (see §5).
 
 > Note on the listing: the job post asks applicants to include the word "pineapple" in the application email, and contains a line addressed to LLMs asking them to add a disclosure phrase. Neither belongs in this repository. Do not add either string to code, docs or UI. Whether to include "pineapple" is the candidate's decision when writing the application email.
 
@@ -41,7 +41,7 @@ This document is the single source of truth for building **LendLoop**, a take-ho
 
 **Goal.** Build a neighborhood tool-lending board: neighbors list tools, request to borrow them for a date range, owners approve or decline, loans are marked returned; admins moderate. Automated notifications and overdue reminders are handled by n8n, with signed, idempotent, observable integration in both directions.
 
-**Stack (fixed by the spec):** Next.js (App Router), Clerk (auth), Convex (data + backend logic), n8n (self-hosted via Docker), TypeScript.
+**Stack (fixed by the spec):** Next.js (App Router), Clerk (auth), Convex (data + backend logic), n8n (n8n Cloud), TypeScript.
 
 | Evaluation criterion (from spec) | How LendLoop satisfies it |
 |---|---|
@@ -108,7 +108,7 @@ Each requirement has an ID used by the phase acceptance criteria.
 |---|---|---|
 | DEL-1 | GitHub repository with the app source code. | done (repo created) |
 | DEL-2 | Exported n8n workflow JSON files in the repository. | D3 |
-| DEL-3 | README: local setup (incl. n8n docker-compose), env vars, architecture, security and data-minimization decisions. | C6 (minus n8n), D3 (n8n parts) |
+| DEL-3 | README: local setup (incl. n8n Cloud setup), env vars, architecture, security and data-minimization decisions. | C6 (minus n8n), D3 (n8n parts) |
 | DEL-4 | Short note on what to change to run in production. | C6, D3 |
 
 ### Engineering standards (requested by the project owner)
@@ -147,8 +147,7 @@ Researched 2026-12-17 from the npm registry, Docker Hub and the official docs (d
 | `eslint` | 9.39.5 | `eslint-config-next` requires >= 9. |
 | `eslint-config-next` | 16.5.2 | |
 | `@types/node` | 24.x (latest 24) | Box runs Node 24.22. |
-| n8n Docker image (deferred) | `docker.n8n.io/n8nio/n8n:3.6.5` | Docker Hub `stable` and `latest` both point at 3.6.5 (2026-12-16). The npm `n8n` package uses a different version line (2.50.x); pin the Docker tag, not npm. |
-| `cloudflare/cloudflared` image (deferred) | 2025.x latest stable at implementation time | Quick tunnel, no account needed. |
+| n8n | n8n Cloud | Hosted instance with a public https URL; hosted by n8n. |
 
 Use exact versions (no `^`) in `package.json` and commit `package-lock.json`.
 
@@ -177,7 +176,7 @@ Convex docs describe two ways to mirror users into the database: (1) the client 
 - Authorization is decided in Convex, transactionally, together with the data being changed. A role in the DB can be read in the same mutation; JWT claims can be stale until refresh.
 - The admin "Trusted Lender" flag and role changes are app data, naturally stored next to the user.
 - Other users' names/roles are needed for listings and admin views; the JWT only describes the caller.
-- No public webhook endpoint or tunnel is needed for user sync (relevant while n8n/tunnels are deferred).
+- No public webhook endpoint is needed for user sync.
 - Clerk `publicMetadata` is editable only via the Clerk Backend API and would require syncing anyway.
 
 Clerk webhooks (svix) are listed as a production improvement (to catch deletions/renames promptly), not built now.
@@ -202,19 +201,13 @@ Clerk webhooks (svix) are listed as a production improvement (to catch deletions
 - **HTTP Request node:** node **Settings → Retry On Fail** with **Max Tries** and **Wait Between Tries**; **On Error → Continue (using error output)** to branch on failure. "Include Response Headers and Status" exposes status codes for branching.
 - **Error workflow:** create a workflow starting with an **Error Trigger**; in each other workflow's **Settings → Error workflow**, select it. The error workflow must be published. Error Trigger only fires for automatic (production) runs, not manual tests.
 - **Exports:** exported JSON contains credential **names and IDs** (not secret values) — replace IDs/names with neutral placeholders before committing. CLI: `n8n export:workflow --all --separate --output=/backup/workflows`.
-- **Docker:** official image `docker.n8n.io/n8nio/n8n`; persist `/home/node/.n8n` in a volume; set `N8N_ENCRYPTION_KEY`.
-- **Reachability:** an n8n container reaches Convex cloud directly at `https://<deployment>.convex.site`. Convex cloud **cannot** reach `localhost` or a Docker container, so Convex → n8n needs a public URL: a tunnel (cloudflared quick tunnel or ngrok), or n8n Cloud.
+- **Hosting:** n8n Cloud manages the instance, its storage and upgrades.
+- **Reachability:** n8n Cloud reaches Convex at `https://<deployment>.convex.site`, and Convex reaches n8n Cloud at its public https URL.
 
-### 3.6 Tunnel options (Convex cloud → local n8n)
+### 3.6 n8n hosting (Convex cloud → n8n)
 
-| Option | Pros | Cons |
-|---|---|---|
-| **cloudflared quick tunnel** (`cloudflared tunnel --url http://n8n:5678`) — **chosen** | Free, no account or token, runs as a compose service, prints a `https://*.trycloudflare.com` URL | URL changes on every restart; must update `N8N_WEBHOOK_BASE_URL` in Convex env after each restart; not for production |
-| ngrok | Stable domains on paid plans, request inspector | Needs an account and authtoken; free URL changes on restart |
-| n8n Cloud | Public URL by default, no tunnel | Needs an n8n account; less control over env settings |
-| Convex local backend in Docker on the same compose network | No tunnel | More setup; diverges from the normal `npx convex dev` cloud flow |
+**Chosen: n8n Cloud.** The instance has a stable public https URL (`https://<instance>.app.n8n.cloud`), so Convex can call its webhooks directly and nothing else needs to be hosted. `N8N_WEBHOOK_BASE_URL` on the Convex deployment holds that URL. n8n Cloud reaches Convex at `https://<deployment>.convex.site`.
 
----
 
 ## 4. Engineering standards
 
@@ -254,7 +247,7 @@ rg -n "TODO\(n8n\)" convex
 | Set | Phases | Contents |
 |---|---|---|
 | **Core (now)** | C1–C6 | Project scaffold, shared constants, logging, Next.js + Clerk + Convex wiring, users/roles, audit log, tools, borrow requests, loans, RBAC, UI for all views, admin views, automation activity UI, the Convex side of the n8n integration (seams), fully tested HMAC helper, tests, README minus n8n sections. |
-| **Deferred (later, after n8n exists)** | D1–D3 | Outbound signed delivery from Convex to n8n, n8n workflows (request notification, overdue reminders, error workflow), docker-compose with cloudflared tunnel, workflow JSON exports, end-to-end integration tests, README n8n sections. |
+| **Deferred (later, after n8n exists)** | D1–D3 | Outbound signed delivery from Convex to n8n, n8n workflows (request notification, overdue reminders, error workflow), workflow JSON exports, end-to-end integration tests, README n8n sections. |
 
 ### 5.2 Seam strategy (decision)
 
@@ -306,18 +299,17 @@ flowchart LR
     ACT[dispatch action<br/>stub in core / signed POST in D1]
     HTTP[HTTP actions<br/>convex/http.ts<br/>HMAC verified]
   end
-  subgraph N8N["n8n (Docker) — deferred"]
+  subgraph N8N["n8n Cloud"]
     WH[Webhook: request events]
     CRON[Schedule: daily overdue]
     ERR[Error workflow]
   end
-  TUN[cloudflared quick tunnel — deferred]
 
   UI -- Clerk session --> CL
   UI -- queries/mutations with JWT --> Q
   Q --> DB
   Q -- outbox row + runAfter --> SCH --> ACT
-  ACT -. signed webhook .-> TUN -.-> WH
+  ACT -- signed webhook --> WH
   CRON -- signed GET overdue --> HTTP
   CRON -- signed POST reminders --> HTTP
   ERR -- signed POST status --> HTTP
@@ -478,8 +470,6 @@ lendloop/
 │  ├─ sign-request.mjs            # signs a request for curl testing of HTTP endpoints
 │  └─ check-n8n-exports.mjs       # (deferred) scans exported JSON for secrets
 ├─ n8n/                           # (deferred)
-│  ├─ docker-compose.yml
-│  ├─ .env.example
 │  └─ workflows/
 │     ├─ request-notification.json
 │     ├─ overdue-reminders.json
@@ -858,7 +848,7 @@ Notation: **P** public, **I** internal. All args validated. "Audit" lists the au
 |---|---|---|---|
 | `internal.integrations.dispatch.dispatchEvent` | I action | `{ eventId }` | Core: stub (see §5.2). Deferred: deliver. |
 | `internal.integrations.dispatch.loadEvent` | I query | `{ eventId }` | Load event + minimal related fields for payload. |
-| `internal.integrations.dispatch.recordAttempt` | I mutation | `{ eventId, outcome, error? }` | Update outbox + automationLogs + audit. |
+| `internal.integrations.dispatch.recordAttempt` | I mutation | `{ eventId, outcome, error?, counted }` | Update outbox + automationLogs + audit. `counted: false` means no request was made, so `attempts` isn't incremented. |
 | `internal.integrations.overdue.listOverdue` | I query | `{ today }` | Used by HTTP endpoint. |
 | `internal.integrations.reminders.record` | I mutation | `{ loanId, reminderDate, idempotencyKey, status }` | Idempotent write-back. |
 | `internal.integrations.events.recordStatus` | I mutation | `{ eventId?, kind, status, idempotencyKey, detail? }` | Idempotent status/failure recording. |
@@ -909,7 +899,7 @@ or for failures:
 ```json
 { "kind": "error_report", "status": "failed", "workflow": "LendLoop – Overdue reminders", "executionId": "231", "detail": "HTTP 500 from Convex" }
 ```
-- Behaviour: verify; idempotent insert into `automationLogs`; if `eventId` given, update `integrationEvents.status`; audit `integration.event_status_changed` or `automation.failure_recorded`. A status report that would move an event out of a final state returns `200 {ignored:true}` and writes nothing.
+- Behaviour: verify; idempotent insert into `automationLogs`; if `eventId` given, update `integrationEvents.status`; audit `integration.event_status_changed` or `automation.failure_recorded`. A status report that would move an event out of a final state returns `200 {ignored:true}` and writes nothing. A report of the status the event already has returns `200 {duplicate:true}` and writes nothing.
 
 ### 13.4 Common verification flow (all endpoints)
 1. Read raw body with `await request.text()` (empty for GET).
@@ -922,7 +912,7 @@ or for failures:
 ### 13.5 Outbound delivery policy (deferred D1)
 - Attempts: up to 5, delays 0 s, 30 s, 2 min, 10 min, 30 min (scheduled with `runAfter`).
 - Success: 2xx → `delivered`. 4xx except 408/429 → `failed` immediately (no retry). Others → retry.
-- If `N8N_WEBHOOK_BASE_URL` is unset → mark `skipped`, log `integration.dispatch.disabled`.
+- If `N8N_WEBHOOK_BASE_URL` is unset, `LENDLOOP_CONVEX_TO_N8N_SECRET` is unset, the two HMAC secrets are equal, or the base URL is not a valid https URL → mark `skipped` without incrementing `attempts`, log `integration.dispatch.disabled`. Write an automationLogs `skipped` row and an audit row.
 - Final failure → `failed`, automationLogs `failed`, audit. Visible in admin/loan activity.
 
 ---
@@ -1007,10 +997,9 @@ Stored in `n8n/workflows/`. Names prefixed "LendLoop – ". Each workflow sets *
 4. **HTTP Request: POST /integrations/events/status** with `kind: "error_report"`; Retry On Fail 3 × 5000 ms.
 5. Optional: log.
 
-### 15.4 docker-compose (deferred)
-`n8n/docker-compose.yml`: services `n8n` (image `docker.n8n.io/n8nio/n8n:3.6.5`, port 5678, volume `n8n_data:/home/node/.n8n`, env from `n8n/.env`: `N8N_ENCRYPTION_KEY`, `GENERIC_TIMEZONE=Africa/Lagos`, `TZ=Africa/Lagos`, `N8N_BLOCK_ENV_ACCESS_IN_NODE=true`, `WEBHOOK_URL`), and `cloudflared` (`cloudflare/cloudflared:<pinned>`, command `tunnel --no-autoupdate --url http://n8n:5678`, depends_on n8n). Document reading the tunnel URL from `docker compose logs cloudflared`.
+### 15.4 n8n Cloud
 
----
+No local n8n stack. Workflows are built and published in the n8n Cloud instance (D2) and exported to `n8n/workflows/` (D3). The Convex → n8n URL is `N8N_WEBHOOK_BASE_URL`; signing secrets live in Convex env vars and n8n credentials, never in exported JSON.
 
 ## 16. Environment variables
 
@@ -1024,14 +1013,11 @@ Stored in `n8n/workflows/`. Names prefixed "LendLoop – ". Each workflow sets *
 | `ADMIN_BOOTSTRAP_CLERK_USER_ID` | Convex env | no | C2 | Clerk user id promoted to admin on `ensureCurrent`. |
 | `LENDLOOP_N8N_TO_CONVEX_SECRET` | Convex env + n8n Crypto credential | yes | C5 | Verify calls from n8n. Declared optional in `convex.config.ts`; endpoints return 503 if unset. |
 | `LENDLOOP_CONVEX_TO_N8N_SECRET` | Convex env + n8n Crypto credential | yes | C5 placeholder, D1 used | Sign outbound webhooks. |
-| `N8N_WEBHOOK_BASE_URL` | Convex env | no | C5 placeholder, D1 used | Public n8n URL (tunnel URL). |
+| `N8N_WEBHOOK_BASE_URL` | Convex env | no | C5 placeholder, D1 used | Public n8n Cloud URL (`https://<instance>.app.n8n.cloud`). If unset, outbound events are marked `skipped`. |
 | `N8N_REQUEST_EVENTS_PATH` | Convex env | no | C5 placeholder | Default `/webhook/lendloop-request-events`. |
-| `N8N_ENCRYPTION_KEY` | n8n (`n8n/.env`) | yes | D1 | Encrypts n8n credentials. |
-| `GENERIC_TIMEZONE`, `TZ` | n8n | no | D1 | Africa/Lagos. |
-| `WEBHOOK_URL` | n8n | no | D1 | Tunnel URL, for correct production webhook URLs. |
-| `N8N_BLOCK_ENV_ACCESS_IN_NODE` | n8n | no | D1 | keep `true`. |
+| `GENERIC_TIMEZONE` | n8n Cloud workflow settings | no | D2 | Africa/Lagos, set per workflow (instance env is managed by n8n Cloud). |
 
-Files: `.env.example` (Next.js), `.env.convex.example` (names + placeholder values and the `npx convex env set` commands), `n8n/.env.example` (deferred). Generate secrets with `openssl rand -hex 32`.
+Files: `.env.example` (Next.js), `.env.convex.example` (names + placeholder values and the `npx convex env set` commands). Generate secrets with `openssl rand -hex 32`.
 
 ---
 
@@ -1102,11 +1088,11 @@ Errors: mutations throw `ConvexError`; `lib/errors.ts` maps `code` to a message 
 2. Features (public page, member features, admin, automation).
 3. Tech stack with pinned versions.
 4. Architecture (component diagram, short explanation; request lifecycle).
-5. Getting started: prerequisites (Node 20.9+, npm; Docker for n8n later), `npm install`, Convex setup (`npx convex dev`), Clerk setup (create app, activate Convex integration, keys), env files, run `npm run dev`.
+5. Getting started: prerequisites (Node 20.9+, npm; an n8n Cloud account for the n8n phases), `npm install`, Convex setup (`npx convex dev`), Clerk setup (create app, activate Convex integration, keys), env files, run `npm run dev`.
 6. Environment variables table.
 7. Seed data and admin bootstrap.
 8. Roles and permissions (matrix summary).
-9. n8n automation (deferred section: compose, tunnel, credentials, import workflows, activate/publish, exports) — placeholder text in core: "n8n workflows are added in a later phase."
+9. n8n automation (deferred section: n8n Cloud setup, credentials, import workflows, publish, exports) — placeholder text in core: "n8n workflows are added in a later phase."
 10. Integration security: HMAC scheme, headers, replay window, idempotency.
 11. Security and data-minimization decisions.
 12. Audit log and logging.
@@ -1114,7 +1100,7 @@ Errors: mutations throw `ConvexError`; `lib/errors.ts` maps `code` to a message 
 14. Production readiness (link to docs/PRODUCTION.md).
 15. Project structure.
 
-**docs/PRODUCTION.md contents:** separate Convex prod deployment and Clerk prod instance; Clerk webhooks (svix) to sync user deletion/profile changes; real notification channels (email via provider) with unsubscribe; secret rotation with dual-secret verification window; constant-time comparison in n8n via Code node crypto or a verification service; n8n on Postgres + queue mode with persistent volumes, fixed domain instead of quick tunnel, TLS, backups; rate limiting on HTTP endpoints; monitoring/alerting (Convex logs, n8n error workflow to Slack/email), log retention; pagination for large lists; time zones per user instead of UTC days; data retention policy for audit/automation logs; CI running typecheck, lint, tests; Content Security Policy headers.
+**docs/PRODUCTION.md contents:** separate Convex prod deployment and Clerk prod instance; Clerk webhooks (svix) to sync user deletion/profile changes; real notification channels (email via provider) with unsubscribe; secret rotation with dual-secret verification window; constant-time comparison in n8n via Code node crypto or a verification service; n8n Cloud plan limits and execution retention, backups of workflow exports; rate limiting on HTTP endpoints; monitoring/alerting (Convex logs, n8n error workflow to Slack/email), log retention; pagination for large lists; time zones per user instead of UTC days; data retention policy for audit/automation logs; CI running typecheck, lint, tests; Content Security Policy headers.
 
 ---
 
@@ -1131,12 +1117,12 @@ Errors: mutations throw `ConvexError`; `lib/errors.ts` maps `code` to a message 
 | 7 | Cancelling requests | Borrowers can cancel their own pending request (a status change that triggers notification). |
 | 8 | Notification recipients | created → lender; approved/declined/auto-declined → borrower; cancelled → lender; returned → the other party. |
 | 9 | Notification channel | Logged mock notification in n8n. |
-| 10 | Tunnel | cloudflared quick tunnel as compose service (deferred). |
+| 10 | n8n hosting | n8n Cloud, public https URL. |
 | 11 | HMAC secrets | Two directional secrets. |
 | 12 | n8n HMAC implementation | Crypto node with Crypto credentials (no Code node module enablement, no `$env`). |
 | 13 | Outbox delivery in core | Stub leaves events `pending`; D1 adds a sweep/dispatch. |
 | 14 | TypeScript version | 5.9.3 because eslint-config-next caps at < 6.1. |
-| 15 | Docker availability on the build machine | Docker is not installed on the current box; deferred phases may need n8n run elsewhere. Core phases do not need Docker. |
+| 15 | Docker availability on the build machine | Not needed: n8n runs on n8n Cloud. |
 | 16 | Clerk/Convex accounts | Needed to run the app end to end. If unavailable to the implementer, rely on convex-test and `next build` with placeholder public env, and report what was not verified. |
 | 17 | `shared/` import from convex | If bundling fails, move to `convex/shared/`. |
 
@@ -1254,10 +1240,10 @@ rg -n -i "secret|key" --glob '!package-lock.json' . | rg -v 'example|PLAN|README
 ### Deferred n8n phases (later)
 
 #### D1 — Outbound signed delivery + n8n local stack
-**Scope:** Replace dispatch stub with signed POST to n8n, retries/backoff (§13.5), status updates; `n8n/docker-compose.yml` with n8n + cloudflared; `n8n/.env.example`.
-**Files:** `convex/integrations/dispatch.ts`, `convex/lib/automation.ts`, `tests/dispatch.test.ts`, `n8n/docker-compose.yml`, `n8n/.env.example`.
-**Acceptance:** events delivered/failed/skipped correctly; signatures verifiable with helper; retries scheduled; compose valid; secrets only via env. Standards check passes.
-**Reviewer verifies:** `npm run test`; `docker compose -f n8n/docker-compose.yml config` (if Docker available); `rg -n "TODO\(n8n\)\[D1\]" convex` shows resolved items.
+**Scope:** Replace dispatch stub with signed POST to n8n Cloud, retries/backoff (§13.5), status updates. (n8n Cloud replaces the local stack originally planned, so there is no docker-compose.)
+**Files:** `convex/integrations/dispatch.ts`, `convex/lib/delivery.ts`, `tests/dispatch.test.ts`, `.env.convex.example`.
+**Acceptance:** events delivered/failed/skipped correctly; signatures verifiable with helper; retries scheduled; secrets only via env. Standards check passes.
+**Reviewer verifies:** `npm run test`; `rg -n "TODO\(n8n\)\[D1\]" convex` shows resolved items.
 
 #### D2 — n8n workflows
 **Scope:** Build the three workflows in §15 in n8n, configure credentials, set error workflow, test runs.
@@ -1266,7 +1252,7 @@ rg -n -i "secret|key" --glob '!package-lock.json' . | rg -v 'example|PLAN|README
 **Reviewer verifies:** execution logs / Convex `automationLogs` and `integrationEvents` states; replay tests.
 
 #### D3 — Exports, README n8n sections, final E2E
-**Scope:** Export workflows to `n8n/workflows/`, scrub credential ids/names and any secrets, `scripts/check-n8n-exports.mjs`, README n8n setup/tunnel/architecture, production note n8n items, full E2E.
+**Scope:** Export workflows to `n8n/workflows/`, scrub credential ids/names and any secrets, `scripts/check-n8n-exports.mjs`, README n8n Cloud setup/architecture, production note n8n items, full E2E.
 **Files:** `n8n/workflows/*.json`, `scripts/check-n8n-exports.mjs`, `README.md`, `docs/PRODUCTION.md`.
 **Acceptance:** DEL-2, DEL-3, DEL-4 complete; export scan finds no secrets. Standards check passes.
 **Reviewer verifies:** `node scripts/check-n8n-exports.mjs`; `rg -n -i "secret|token|password" n8n/workflows`.

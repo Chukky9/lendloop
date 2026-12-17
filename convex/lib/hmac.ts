@@ -7,7 +7,7 @@ import { HMAC } from "../../shared/constants";
  * Signature header: "v1=" + lowercase hex HMAC-SHA256 of the canonical string.
  *
  * Each direction uses its own secret: LENDLOOP_N8N_TO_CONVEX_SECRET verifies inbound
- * calls, LENDLOOP_CONVEX_TO_N8N_SECRET signs outbound webhooks (deferred D1). Callers
+ * calls, LENDLOOP_CONVEX_TO_N8N_SECRET signs outbound webhooks. Callers
  * pass the secret in; this module never reads env vars, logs, or returns secrets.
  * Uses Web Crypto only, so it runs in the Convex runtime without "use node".
  */

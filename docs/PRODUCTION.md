@@ -23,8 +23,8 @@ LendLoop is a take-home build. This note lists what I would change before runnin
 ## n8n hosting
 
 - Run n8n on Postgres with queue mode and persistent volumes.
-- Use a fixed domain with TLS instead of a cloudflared quick tunnel, whose URL changes on restart.
-- Keep `N8N_ENCRYPTION_KEY` backed up, and back up the database and workflows.
+- n8n Cloud already provides a stable https URL. Review the plan's execution limits and retention.
+- Keep workflow exports in version control (without credentials) as a backup.
 
 ## Notifications
 

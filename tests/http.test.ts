@@ -346,6 +346,11 @@ describe("POST /integrations/reminders", () => {
 
 describe("POST /integrations/events/status", () => {
   async function withEvent() {
+    // Configure outbound delivery and stub fetch so the dispatch action leaves the
+    // event pending (a retryable 503) instead of marking it skipped.
+    vi.stubEnv("N8N_WEBHOOK_BASE_URL", "https://example.app.n8n.cloud");
+    vi.stubEnv("LENDLOOP_CONVEX_TO_N8N_SECRET", OUTBOUND_SECRET);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 503 }));
     const s = await scene();
     await s.t
       .withIdentity(identity({ subject: "borrower" }))
@@ -364,7 +369,10 @@ describe("POST /integrations/events/status", () => {
     expect(res.json).toMatchObject({ duplicate: false });
 
     const [updated] = await allEvents(t);
-    expect(updated).toMatchObject({ status: INTEGRATION_EVENT_STATUS.delivered, attempts: 1 });
+    // attempts also counts the dispatch attempt that ran before the callback.
+    expect(updated).toMatchObject({ status: INTEGRATION_EVENT_STATUS.delivered });
+    expect(updated.attempts).toBeGreaterThanOrEqual(1);
+    const attemptsAfterReport = updated.attempts;
     const logs = await automationLogs(t);
     expect(logs).toHaveLength(1);
     expect(logs[0]).toMatchObject({ integrationEventId: event._id, requestId: event.requestId, status: AUTOMATION_STATUS.sent });
@@ -374,7 +382,7 @@ describe("POST /integrations/events/status", () => {
 
     const dup = await call(t, { path: EVENT_STATUS, body, key });
     expect(dup.json).toEqual({ duplicate: true });
-    expect((await allEvents(t))[0].attempts).toBe(1);
+    expect((await allEvents(t))[0].attempts).toBe(attemptsAfterReport);
     expect(await automationLogs(t)).toHaveLength(1);
   });
 

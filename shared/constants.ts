@@ -188,3 +188,15 @@ export const INTEGRATION = {
   /** Max length of free-text fields (detail, workflow, executionId) accepted from n8n. */
   maxFieldLength: 200,
 } as const;
+
+/** Outbound delivery of outbox events to n8n (docs/PLAN.md §13.5). */
+export const DISPATCH = {
+  /** Delay before each attempt, in ms. The length is the maximum number of attempts. */
+  retryDelaysMs: [0, 30_000, 120_000, 600_000, 1_800_000],
+  timeoutMs: 10_000,
+  defaultRequestEventsPath: "/webhook/lendloop-request-events",
+} as const;
+
+/** Outcomes of one delivery attempt, as classified by the dispatcher. */
+export const DISPATCH_OUTCOMES = ["delivered", "retry", "failed", "skipped"] as const;
+export type DispatchOutcome = (typeof DISPATCH_OUTCOMES)[number];

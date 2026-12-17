@@ -42,7 +42,7 @@ LendLoop is a small tool-lending board for neighbours. Signed-in members list to
 - Users, with role and a Trusted Lender switch.
 
 **Automation**
-- Each request or loan transition writes an outbox event for n8n.
+- Each request or loan transition writes an outbox event, which is signed and delivered to the n8n Cloud webhook.
 - Signed HTTP endpoints let n8n read overdue loans, record reminders and report delivery status.
 - The loan detail page shows the automation activity recorded for that loan.
 
@@ -79,16 +79,16 @@ flowchart LR
     Q[Queries and mutations<br/>authorization enforced here]
     DB[(users, tools, borrowRequests,<br/>loans, integrationEvents,<br/>automationLogs, auditLogs)]
     SCH[Scheduler]
-    ACT[dispatch action<br/>stub until n8n delivery is built]
+    ACT[dispatch action<br/>signed POST to n8n]
     HTTP[HTTP actions in convex/http.ts<br/>HMAC verified]
   end
-  N8N[n8n workflows<br/>coming later]
+  N8N[n8n Cloud<br/>workflows coming later]
 
   UI -- session --> CL
   UI -- queries/mutations with JWT --> Q
   Q --> DB
   Q -- outbox row + runAfter --> SCH --> ACT
-  ACT -. signed webhook, later .-> N8N
+  ACT -- signed webhook --> N8N
   N8N -- signed requests --> HTTP
   HTTP --> DB
 ```
@@ -96,7 +96,7 @@ flowchart LR
 - The Next.js app renders the UI. `ClerkProvider` wraps `ConvexProviderWithClerk`, so every Convex call carries the Clerk token.
 - Convex is the backend and the security boundary. Every query and mutation checks the caller (`convex/lib/authz.ts`) and reads through indexes. `proxy.ts` runs Clerk's middleware but does no authorization.
 - `EnsureUser` calls `users.ensureCurrent` once Convex auth is ready, which creates or syncs the caller's `users` row.
-- **Request lifecycle:** a borrower creates a request → the lender approves it → a loan is created → either party marks it returned. On each transition the mutation writes an `integrationEvents` outbox row and schedules `internal.integrations.dispatch.dispatchEvent` in the same transaction. The dispatch action is currently a stub: it logs `integration.dispatch.deferred` and leaves the event `pending`.
+- **Request lifecycle:** a borrower creates a request → the lender approves it → a loan is created → either party marks it returned. On each transition the mutation writes an `integrationEvents` outbox row and schedules `internal.integrations.dispatch.dispatchEvent` in the same transaction. The dispatch action signs the payload and POSTs it to `${N8N_WEBHOOK_BASE_URL}${N8N_REQUEST_EVENTS_PATH}`, then records the result (see [n8n workflows](#n8n-workflows-coming-in-the-next-update)).
 - HTTP actions on `https://<deployment>.convex.site` accept HMAC-signed calls from the automation side and write to `automationLogs`, `loans` and `integrationEvents`.
 
 ## Getting started
@@ -158,9 +158,9 @@ Convex deployment (see `.env.convex.example`):
 | `CLERK_JWT_ISSUER_DOMAIN` | no | Clerk Frontend API URL, read by `convex/auth.config.ts`. |
 | `ADMIN_BOOTSTRAP_CLERK_USER_ID` | no | Clerk user id promoted to admin on `users.ensureCurrent`. |
 | `LENDLOOP_N8N_TO_CONVEX_SECRET` | yes | Verifies signed calls to the `/integrations/*` endpoints. If unset, or equal to `LENDLOOP_CONVEX_TO_N8N_SECRET`, those endpoints return 503. |
-| `LENDLOOP_CONVEX_TO_N8N_SECRET` | yes | Reserved for signing outbound webhooks to n8n (later). Also used to refuse a reused inbound secret. |
-| `N8N_WEBHOOK_BASE_URL` | no | Reserved for outbound delivery to n8n (later). |
-| `N8N_REQUEST_EVENTS_PATH` | no | Reserved for outbound delivery to n8n (later). |
+| `LENDLOOP_CONVEX_TO_N8N_SECRET` | yes | Signs outbound webhooks to n8n. Must differ from `LENDLOOP_N8N_TO_CONVEX_SECRET`; otherwise outbound events are skipped. |
+| `N8N_WEBHOOK_BASE_URL` | no | Public https base URL of the n8n Cloud instance (`https://<instance>.app.n8n.cloud`). If unset, outbound events are marked skipped. |
+| `N8N_REQUEST_EVENTS_PATH` | no | Webhook path for request events. Defaults to `/webhook/lendloop-request-events`. |
 
 Local shell only, for `scripts/sign-request.mjs`: `LENDLOOP_CONVEX_SITE_URL` (`https://<deployment>.convex.site`) and `LENDLOOP_N8N_TO_CONVEX_SECRET`.
 
@@ -229,12 +229,19 @@ The UI hides controls a user cannot use, but that is only for convenience. Every
 
 ## n8n workflows (coming in the next update)
 
-n8n workflows are added in a later phase. Until then:
+The workflows run on n8n Cloud, which provides a public https URL. The workflows themselves are added in a later phase.
 
-- Every trigger point writes an `integrationEvents` row and schedules the dispatch stub, which leaves the event `pending`.
-- The inbound endpoints below are complete and tested, so the workflows only need to call them.
-- TODO(n8n)[D1]: signed outbound delivery from `convex/integrations/dispatch.ts` to n8n, with retries.
-- TODO(n8n)[D2]: the n8n workflows (request notification, daily overdue reminders, error handler) and the local Docker setup.
+What works now: every trigger point writes an `integrationEvents` row and schedules `internal.integrations.dispatch.dispatchEvent`. That action:
+
+- Marks the event `skipped` if `N8N_WEBHOOK_BASE_URL` or `LENDLOOP_CONVEX_TO_N8N_SECRET` is unset, if the two HMAC secrets are equal, or if the base URL is not https.
+- Otherwise signs the minimal payload (event, tool name, dates, recipient display name and role) with `LENDLOOP_CONVEX_TO_N8N_SECRET` and POSTs it to `${N8N_WEBHOOK_BASE_URL}${N8N_REQUEST_EVENTS_PATH}` with a 10 second timeout.
+- Marks the event `delivered` on 2xx, and `failed` on 4xx other than 408 and 429.
+- On 408, 429, 5xx, a timeout or a network error, retries after 30 s, 2 min, 10 min and 30 min, up to 5 attempts in total, then marks it `failed`.
+- Writes an automation log and an audit row when the event reaches a final status, and never overwrites a status that n8n already reported.
+
+Until the workflows exist, deliveries to n8n Cloud will usually get a 404 (no published webhook), so events end up `failed`.
+
+- TODO(n8n)[D2]: the n8n Cloud workflows (request notification, daily overdue reminders, error handler) and their credentials.
 - TODO(n8n)[D3]: workflow exports and end-to-end checks.
 
 ## Integration security: HMAC scheme
@@ -269,13 +276,13 @@ v1
 
 **Checks, in order:** all three headers present, timestamp is an integer, timestamp within ±300 seconds of now, then the signature compared in constant time against the raw body. Any failure returns `401 { "error": "unauthorized" }` and logs a structured warning with a reason code, never the secret or signature.
 
-**Separate secrets per direction:** `LENDLOOP_N8N_TO_CONVEX_SECRET` verifies inbound calls; `LENDLOOP_CONVEX_TO_N8N_SECRET` is reserved for outbound webhooks.
+**Separate secrets per direction:** `LENDLOOP_N8N_TO_CONVEX_SECRET` verifies inbound calls; `LENDLOOP_CONVEX_TO_N8N_SECRET` signs outbound webhooks.
 
 **Idempotency keys** (built in `convex/lib/idempotency.ts`):
 - Reminder: `reminder:{loanId}:{YYYY-MM-DD}`. A repeat returns `{ "duplicate": true }`. One exception: if the stored reminder is `failed` and a later call with the same key reports `sent` while the loan is still active, the existing row is upgraded once to `sent` and counted.
 - Event status: `status:{eventId}:{status}`.
 - Error report: `run:{encodeURIComponent(workflow)}:{encodeURIComponent(executionId)}`. The parts are percent-encoded because header values must be ASCII.
-- A status report that would move an event out of a final state returns `200 { "ignored": true }` and writes nothing.
+- A status report that would move an event out of a final state returns `200 { "ignored": true }` and writes nothing. A report of the status the event already has returns `200 { "duplicate": true }` and writes nothing.
 
 **Manual testing with `scripts/sign-request.mjs`**
 
@@ -323,7 +330,7 @@ npm run test     # vitest + convex-test, no deployment needed
 npm run build
 ```
 
-The tests cover users and roles, tools, borrow requests, loans, audit rows, the dispatch stub, the HMAC helper (checked against Node's `crypto`), the HTTP endpoints (valid, tampered, stale, future, missing headers, wrong secret, duplicate keys) and UI helpers.
+The tests cover users and roles, tools, borrow requests, loans, audit rows, outbound dispatch, the HMAC helper (checked against Node's `crypto`), the HTTP endpoints (valid, tampered, stale, future, missing headers, wrong secret, duplicate keys) and UI helpers.
 
 **Manual walkthrough** (needs Clerk and Convex credentials):
 1. Signed out, `/` shows the name, tagline, available tools (name and category) and the sign-in button.
@@ -347,7 +354,7 @@ See [docs/PRODUCTION.md](docs/PRODUCTION.md).
 app/                 Next.js routes: public page, sign-in/up, dashboard, admin, error boundaries
 components/          UI: header, gates, tools/requests/loans/admin components, shadcn primitives in ui/
 convex/              Schema, queries, mutations, seed, HTTP router
-convex/integrations/ Dispatch stub, overdue query, reminder and event status write-backs, HTTP actions
+convex/integrations/ Outbound dispatch, overdue query, reminder and event status write-backs, HTTP actions
 convex/lib/          Authz, audit, logging, dates, validation, HMAC, idempotency, signed HTTP wrapper
 lib/                 Client helpers: error mapping, labels, date formatting, mutation hook
 shared/constants.ts  Single source of truth for roles, categories, statuses, limits and HMAC settings
@@ -358,9 +365,9 @@ docs/                PLAN.md, WORKFLOW.md, PRODUCTION.md
 
 ## Known limitations
 
-- Outbound delivery to n8n is a stub, so outbox events stay `pending` and no notifications are sent.
+- The n8n workflows are not built yet, so delivered events are not processed and notifications are not sent.
 - The overdue endpoint reads at most 10 pages of 100 active overdue loans. If most of them were already reminded today, it can return fewer loans than `limit`, even when more eligible loans exist further on.
-- List queries return at most 50 rows (admin lists up to 200) and there is no "load more".
+- List queries return at most 50 rows, and there is no "load more". The admin loans, listings and users lists return up to 200 rows; the admin audit log query returns up to 50.
 - Dates are UTC calendar days for everyone; there are no per-user time zones.
 - User rows are created and synced on sign-in. Deleting or renaming a user in Clerk is not pushed to Convex until their next sign-in, and never for deletions.
 - The n8n side cannot do a constant-time signature comparison with its built-in nodes (relevant once n8n verifies outbound webhooks).

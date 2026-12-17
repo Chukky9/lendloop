@@ -35,7 +35,8 @@ function eventSnapshot(event: Doc<"integrationEvents">): Record<string, unknown>
  * per idempotency key. With an eventId it also moves the outbox row to the reported
  * status (audit integration.event_status_changed); without one it records a workflow
  * failure report (audit automation.failure_recorded). A report that would move an
- * event out of a final state is ignored and writes nothing.
+ * event out of a final state is ignored, and a report of the same final status is a
+ * duplicate; both write nothing.
  */
 export const recordStatus = internalMutation({
   args: {
@@ -69,9 +70,19 @@ export const recordStatus = internalMutation({
     }
 
     // Once an event reached a final state, a later report with a different status is
-    // ignored: nothing is written and the caller gets { ignored: true }.
+    // ignored ({ ignored: true }). A report of the same status, for example n8n
+    // confirming a delivery that dispatch already recorded, is a duplicate. Either way
+    // nothing is written.
     if (event !== null && event.status !== INTEGRATION_EVENT_STATUS.pending) {
       const reported = EVENT_STATUS_FOR_RESULT[args.status];
+      if (reported === event.status) {
+        log.info("integration.event_status.duplicate", {
+          eventId: event._id,
+          status: event.status,
+          idempotencyKey: args.idempotencyKey,
+        });
+        return { outcome: "duplicate" as const };
+      }
       if (reported !== event.status) {
         log.warn("integration.event_status.ignored_final", {
           eventId: event._id,

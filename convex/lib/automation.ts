@@ -31,8 +31,7 @@ export interface AutomationDispatcher {
 }
 
 /**
- * Core-phase dispatcher: persists the outbox row and schedules the dispatch stub.
- * Delivery itself is deferred.
+ * Persists the outbox row and schedules dispatch to n8n (integrations/dispatch.ts).
  */
 const outboxDispatcher: AutomationDispatcher = {
   async queueEvent(ctx, input) {

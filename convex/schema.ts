@@ -102,7 +102,7 @@ export default defineSchema({
     .index("by_status", ["status"]),
 
   // Transactional outbox for outbound notification events.
-  // TODO(n8n)[D1]: rows stay in the pending state in core phases; D1 delivers them to n8n.
+  // Delivered to n8n by integrations/dispatch.ts; n8n can also report status back.
   integrationEvents: defineTable({
     eventType: integrationEventTypeValidator,
     requestId: v.id("borrowRequests"),

@@ -7,9 +7,9 @@ const app = defineApp({
   env: {
     CLERK_JWT_ISSUER_DOMAIN: v.optional(v.string()),
     ADMIN_BOOTSTRAP_CLERK_USER_ID: v.optional(v.string()),
-    // Integration secrets and URLs (set in later phases).
-    // TODO(n8n)[D1]: LENDLOOP_CONVEX_TO_N8N_SECRET, N8N_WEBHOOK_BASE_URL and
-    //   N8N_REQUEST_EVENTS_PATH are used by outbound delivery in D1.
+    // Integration secrets and URLs. The inbound endpoints verify with
+    // LENDLOOP_N8N_TO_CONVEX_SECRET; outbound delivery signs with
+    // LENDLOOP_CONVEX_TO_N8N_SECRET and posts to N8N_WEBHOOK_BASE_URL + N8N_REQUEST_EVENTS_PATH.
     LENDLOOP_N8N_TO_CONVEX_SECRET: v.optional(v.string()),
     LENDLOOP_CONVEX_TO_N8N_SECRET: v.optional(v.string()),
     N8N_WEBHOOK_BASE_URL: v.optional(v.string()),
