@@ -27,7 +27,7 @@ import { requestStatusValidator } from "./lib/validators";
 import { autoDeclineRequest } from "./tools";
 
 /** Allowed request status transitions (docs/PLAN.md §10.1). */
-export const ALLOWED_REQUEST_TRANSITIONS: Record<Doc<"borrowRequests">["status"], readonly Doc<"borrowRequests">["status"][]> = {
+const ALLOWED_REQUEST_TRANSITIONS: Record<Doc<"borrowRequests">["status"], readonly Doc<"borrowRequests">["status"][]> = {
   [REQUEST_STATUS.pending]: [REQUEST_STATUS.approved, REQUEST_STATUS.declined, REQUEST_STATUS.cancelled],
   [REQUEST_STATUS.approved]: [],
   [REQUEST_STATUS.declined]: [],

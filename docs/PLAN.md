@@ -909,7 +909,7 @@ or for failures:
 ```json
 { "kind": "error_report", "status": "failed", "workflow": "LendLoop – Overdue reminders", "executionId": "231", "detail": "HTTP 500 from Convex" }
 ```
-- Behaviour: verify; idempotent insert into `automationLogs`; if `eventId` given, update `integrationEvents.status`; audit `integration.event_status_changed` or `automation.failure_recorded`.
+- Behaviour: verify; idempotent insert into `automationLogs`; if `eventId` given, update `integrationEvents.status`; audit `integration.event_status_changed` or `automation.failure_recorded`. A status report that would move an event out of a final state returns `200 {ignored:true}` and writes nothing.
 
 ### 13.4 Common verification flow (all endpoints)
 1. Read raw body with `await request.text()` (empty for GET).

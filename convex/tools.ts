@@ -26,7 +26,7 @@ import { categoryValidator, conditionValidator } from "./lib/validators";
 const PUBLIC_LIST_LIMIT = 100;
 
 /** Tool ids that currently have an active loan (one indexed read, not one per tool). */
-export async function activeLoanToolIds(ctx: QueryCtx | MutationCtx): Promise<Set<Id<"tools">>> {
+async function activeLoanToolIds(ctx: QueryCtx | MutationCtx): Promise<Set<Id<"tools">>> {
   const loans = await ctx.db
     .query("loans")
     .withIndex("by_status", (q) => q.eq("status", LOAN_STATUS.active))

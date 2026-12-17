@@ -22,7 +22,7 @@ function toUtcMs(date: string): number {
 }
 
 /** Number of days in an inclusive date range (same day = 1). */
-export function inclusiveDays(startDate: string, endDate: string): number {
+function inclusiveDays(startDate: string, endDate: string): number {
   return Math.round((toUtcMs(endDate) - toUtcMs(startDate)) / DAY_MS) + 1;
 }
 

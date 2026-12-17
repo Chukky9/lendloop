@@ -8,13 +8,13 @@ import { verifyRequest } from "./hmac";
  * responses are implemented once.
  */
 
-export interface VerifiedRequest {
+interface VerifiedRequest {
   url: URL;
   rawBody: string;
   idempotencyKey: string;
 }
 
-export type SignedHandler = (ctx: ActionCtx, request: VerifiedRequest) => Promise<Response>;
+type SignedHandler = (ctx: ActionCtx, request: VerifiedRequest) => Promise<Response>;
 
 export function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -28,13 +28,13 @@ export const httpErrors = {
   unavailable: () => jsonResponse(503, { error: "integration_disabled" }),
 } as const;
 
-export type SecretResult = { ok: true; secret: string } | { ok: false; reason: "secret_unset" | "secret_reused" };
+type SecretResult = { ok: true; secret: string } | { ok: false; reason: "secret_unset" | "secret_reused" };
 
 /**
  * Inbound secret (n8n -> Convex). Directions must use different secrets, so the
  * endpoints refuse to run when it equals the outbound secret.
  */
-export function inboundSecret(): SecretResult {
+function inboundSecret(): SecretResult {
   const secret = env.LENDLOOP_N8N_TO_CONVEX_SECRET;
   if (!secret) return { ok: false, reason: "secret_unset" };
   if (secret === env.LENDLOOP_CONVEX_TO_N8N_SECRET) return { ok: false, reason: "secret_reused" };

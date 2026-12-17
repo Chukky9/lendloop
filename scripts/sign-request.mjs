@@ -28,7 +28,7 @@ export const HEADER_NAMES = {
 export const SIGNATURE_PREFIX = "v1=";
 
 /** v1\n{METHOD}\n{PATH_WITH_QUERY}\n{TIMESTAMP}\n{IDEMPOTENCY_KEY}\n{RAW_BODY} */
-export function canonicalString({ method, pathWithQuery, timestamp, idempotencyKey, rawBody }) {
+function canonicalString({ method, pathWithQuery, timestamp, idempotencyKey, rawBody }) {
   return ["v1", method.toUpperCase(), pathWithQuery, timestamp, idempotencyKey, rawBody].join("\n");
 }
 

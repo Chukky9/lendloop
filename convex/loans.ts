@@ -22,7 +22,7 @@ import { isOverdue, todayUtc } from "./lib/dates";
 import { loanStatusValidator, recipientRoleValidator } from "./lib/validators";
 
 /** Allowed loan status transitions (docs/PLAN.md §10.2). */
-export const ALLOWED_LOAN_TRANSITIONS: Record<Doc<"loans">["status"], readonly Doc<"loans">["status"][]> = {
+const ALLOWED_LOAN_TRANSITIONS: Record<Doc<"loans">["status"], readonly Doc<"loans">["status"][]> = {
   [LOAN_STATUS.active]: [LOAN_STATUS.returned],
   [LOAN_STATUS.returned]: [],
 };

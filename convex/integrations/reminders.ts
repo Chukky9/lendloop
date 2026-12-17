@@ -25,8 +25,9 @@ function reminderSnapshot(loan: Doc<"loans">): Record<string, unknown> {
 /**
  * Idempotent reminder write-back (docs/PLAN.md §13.2). One automation log per key:
  * - Same key again: duplicate, nothing changes (no new row, no counter increment).
- * - Exception: a key recorded as failed may later be upgraded to sent, so a retried
- *   reminder that succeeds is still counted and the loan leaves the overdue list.
+ * - Exception: a key recorded as failed may later be upgraded to sent while the loan
+ *   is still active, so a retried reminder that succeeds is still counted and the
+ *   loan leaves the overdue list.
  * - Loan not active: recorded as skipped so n8n retries stop.
  * The caller (HTTP action) has already checked the key matches loanId and date.
  */

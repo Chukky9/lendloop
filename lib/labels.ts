@@ -54,14 +54,14 @@ export const ROLE_LABELS: Record<Role, string> = {
   [ROLE.admin]: "Admin",
 };
 
-export const AUTOMATION_KIND_LABELS: Record<AutomationKind, string> = {
+const AUTOMATION_KIND_LABELS: Record<AutomationKind, string> = {
   [AUTOMATION_KIND.request_notification]: "Notification",
   [AUTOMATION_KIND.overdue_reminder]: "Reminder",
   [AUTOMATION_KIND.overdue_run]: "Overdue check",
   [AUTOMATION_KIND.error_report]: "Automation error",
 };
 
-export const AUTOMATION_STATUS_LABELS: Record<AutomationStatus, string> = {
+const AUTOMATION_STATUS_LABELS: Record<AutomationStatus, string> = {
   [AUTOMATION_STATUS.queued]: "queued",
   [AUTOMATION_STATUS.sent]: "sent",
   [AUTOMATION_STATUS.failed]: "failed",

@@ -76,7 +76,7 @@ async function computeSignature(
 }
 
 /** Header record for a signed request (header names from shared/constants.ts). */
-export function toHeaderRecord(headers: SignedHeaders): Record<string, string> {
+function toHeaderRecord(headers: SignedHeaders): Record<string, string> {
   return {
     [HMAC.timestampHeader]: headers.timestamp,
     [HMAC.idempotencyHeader]: headers.idempotencyKey,

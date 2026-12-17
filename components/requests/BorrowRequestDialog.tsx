@@ -26,7 +26,7 @@ function rangeError(start: string, end: string): string | null {
   return null;
 }
 
-/** Date range + optional message. The server re-validates dates and overlap. */
+/** Date range + optional message. The server re-validates dates and the request rules. */
 export function BorrowRequestDialog({ toolId, toolName, onLoan }: { toolId: Id<"tools">; toolName: string; onLoan: boolean }) {
   const today = todayUtc();
   const fieldId = useId();

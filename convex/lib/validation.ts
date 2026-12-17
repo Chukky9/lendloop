@@ -2,7 +2,7 @@ import { LIMITS } from "../../shared/constants";
 import { appError } from "./errors";
 
 /** Trim and length-check a required string field. */
-export function cleanRequiredString(
+function cleanRequiredString(
   value: string,
   field: string,
   bounds: { min?: number; max: number },

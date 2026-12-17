@@ -6,7 +6,7 @@ import { boundedString, httpErrors, jsonResponse, oneOf, parseJsonObject, signed
 /**
  * POST /integrations/events/status (docs/PLAN.md §13.3).
  * With eventId: delivery status for an outbound event; key status:{eventId}:{status}.
- * Without eventId: an error_report from an n8n workflow run; key run:{workflow}:{executionId}.
+ * Without eventId: an error_report from an n8n workflow run; key run:{encodeURIComponent(workflow)}:{encodeURIComponent(executionId)}.
  */
 export const postEventStatus = signedEndpoint(INTEGRATION.paths.eventStatus, async (ctx, request) => {
   const body = parseJsonObject(request.rawBody);

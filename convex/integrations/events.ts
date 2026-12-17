@@ -34,7 +34,8 @@ function eventSnapshot(event: Doc<"integrationEvents">): Record<string, unknown>
  * Idempotent status/failure recording (docs/PLAN.md §13.3). Inserts one automation log
  * per idempotency key. With an eventId it also moves the outbox row to the reported
  * status (audit integration.event_status_changed); without one it records a workflow
- * failure report (audit automation.failure_recorded).
+ * failure report (audit automation.failure_recorded). A report that would move an
+ * event out of a final state is ignored and writes nothing.
  */
 export const recordStatus = internalMutation({
   args: {

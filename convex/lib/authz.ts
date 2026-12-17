@@ -35,7 +35,7 @@ export async function requireUser(ctx: ReadCtx): Promise<Doc<"users">> {
   return user;
 }
 
-export function isAdmin(user: Doc<"users">): boolean {
+function isAdmin(user: Doc<"users">): boolean {
   return user.role === ROLE.admin;
 }
 

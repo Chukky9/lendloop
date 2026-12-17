@@ -106,7 +106,6 @@ export type RecipientRole = (typeof RECIPIENT_ROLES)[number];
 
 /** Origin of an automation log entry. */
 export const AUTOMATION_SOURCES = ["convex", "n8n"] as const;
-export type AutomationSource = (typeof AUTOMATION_SOURCES)[number];
 
 /**
  * Build a lookup whose keys are exactly the values of a constants array, so each
@@ -137,7 +136,6 @@ export const AUTOMATION_SOURCE = lookupByValue(AUTOMATION_SOURCES);
 
 /** Results n8n may report through the reminder write-back (docs/PLAN.md §13.2). */
 export const REMINDER_RESULT_STATUSES = [AUTOMATION_STATUS.sent, AUTOMATION_STATUS.failed] as const;
-export type ReminderResultStatus = (typeof REMINDER_RESULT_STATUSES)[number];
 
 /** Results n8n may report through the event status callback (docs/PLAN.md §13.3). */
 export const EVENT_RESULT_STATUSES = [AUTOMATION_STATUS.sent, AUTOMATION_STATUS.failed, AUTOMATION_STATUS.skipped] as const;

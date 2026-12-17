@@ -34,7 +34,7 @@ export interface AutomationDispatcher {
  * Core-phase dispatcher: persists the outbox row and schedules the dispatch stub.
  * Delivery itself is deferred.
  */
-export const outboxDispatcher: AutomationDispatcher = {
+const outboxDispatcher: AutomationDispatcher = {
   async queueEvent(ctx, input) {
     const now = Date.now();
     const eventId = await ctx.db.insert("integrationEvents", {

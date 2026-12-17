@@ -5,7 +5,7 @@ import { MarkReturnedButton } from "@/components/loans/MarkReturnedButton";
 import { formatDateRange } from "@/lib/format";
 import { LOAN_STATUS, type LoanStatus } from "@/shared/constants";
 
-export interface LoanRowData {
+interface LoanRowData {
   _id: Id<"loans">;
   toolName: string;
   startDate: string;
