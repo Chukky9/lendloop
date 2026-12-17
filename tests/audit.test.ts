@@ -52,16 +52,50 @@ describe("audit log", () => {
     expect(adminId).toBeDefined();
   });
 
-  it("has no code path that patches, replaces or deletes audit rows", () => {
-    const pattern = /db\.(patch|replace|delete)\(\s*(["'`])auditLogs/;
-    for (const file of convexSourceFiles(join(process.cwd(), "convex"))) {
-      expect(readFileSync(file, "utf8")).not.toMatch(pattern);
+  it("has no code path that patches, replaces or deletes audit rows, even via ids held in variables", () => {
+    const files = convexSourceFiles(join(process.cwd(), "convex"));
+    expect(files.length).toBeGreaterThan(5);
+
+    // Direct: db.patch("auditLogs", ...), db.delete(id) where the id came from an audit row, etc.
+    const directTableArg = /\.\s*(patch|replace|delete)\s*\(\s*["'`]auditLogs["'`]/;
+    // Indirect: a variable assigned from a query/get on auditLogs is later passed to patch/replace/delete.
+    const auditVars = (src: string) => {
+      const names = new Set<string>();
+      const fromQuery = /(?:const|let|var)\s+(\w+)\s*=\s*[^;]*query\(\s*["'`]auditLogs["'`]/g;
+      for (const m of src.matchAll(fromQuery)) names.add(m[1]);
+      // ids collected from audit rows: rows.map((r) => r._id) etc.
+      for (const name of [...names]) {
+        const derived = new RegExp(`(?:const|let|var)\\s+(\\w+)\\s*=\\s*[^;]*\\b${name}\\b`, "g");
+        for (const m of src.matchAll(derived)) names.add(m[1]);
+      }
+      return names;
+    };
+
+    for (const file of files) {
+      const src = readFileSync(file, "utf8");
+      expect(src, file).not.toMatch(directTableArg);
+      // Any write call whose argument mentions auditLogs or an audit-derived variable.
+      for (const m of src.matchAll(/\.\s*(patch|replace|delete)\s*\(([^)]*)\)/g)) {
+        const args = m[2];
+        expect(args, `${file}: ${m[0]}`).not.toMatch(/auditLogs/i);
+        for (const name of auditVars(src)) {
+          expect(args, `${file}: ${m[0]}`).not.toMatch(new RegExp(`\\b${name}\\b`));
+        }
+      }
+      // Audit rows are only written from the audit helper.
+      if (!file.endsWith(join("lib", "audit.ts"))) {
+        expect(src, file).not.toMatch(/insert\(\s*["'`]auditLogs["'`]/);
+      }
     }
   });
 
-  it("exposes no public function that writes audit rows directly", () => {
-    const auditModule = join(process.cwd(), "convex", "lib", "audit.ts");
-    const src = readFileSync(auditModule, "utf8");
-    expect(src).not.toMatch(/export const \w+ = (mutation|internalMutation)/);
+  it("exposes no Convex function that writes audit rows directly", () => {
+    for (const file of convexSourceFiles(join(process.cwd(), "convex"))) {
+      const src = readFileSync(file, "utf8");
+      const exportedFns = [...src.matchAll(/export const (\w+) = (mutation|internalMutation|action|internalAction)\(/g)];
+      for (const fn of exportedFns) {
+        expect(fn[1], file).not.toMatch(/audit/i);
+      }
+    }
   });
 });

@@ -11,12 +11,22 @@
 import type { ApiFromModules, FilterApi, FunctionReference } from "convex/server";
 import { anyApi } from "convex/server";
 import type * as admin from "../admin.js";
+import type * as automation from "../automation.js";
+import type * as borrowRequests from "../borrowRequests.js";
+import type * as integrations_dispatch from "../integrations/dispatch.js";
+import type * as loans from "../loans.js";
 import type * as seed from "../seed.js";
+import type * as tools from "../tools.js";
 import type * as users from "../users.js";
 
 const fullApi: ApiFromModules<{
   "admin": typeof admin,
+"automation": typeof automation,
+"borrowRequests": typeof borrowRequests,
+"integrations/dispatch": typeof integrations_dispatch,
+"loans": typeof loans,
 "seed": typeof seed,
+"tools": typeof tools,
 "users": typeof users,
 }> = anyApi as any;
 

@@ -1,6 +1,6 @@
 import type { UserIdentity } from "convex/server";
 import type { MutationCtx } from "../_generated/server";
-import type { Doc, Id } from "../_generated/dataModel";
+import type { Doc } from "../_generated/dataModel";
 import { AUDIT_ACTOR, AUDIT_ENTITY, DEFAULT_USER_NAME, ROLE } from "../../shared/constants";
 import { recordAudit, userSnapshot } from "./audit";
 import { log } from "./logger";
@@ -59,4 +59,3 @@ export async function promoteToAdmin(
   return true;
 }
 
-export type { Id };

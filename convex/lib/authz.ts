@@ -17,14 +17,10 @@ export async function getCurrentUserOrNull(ctx: ReadCtx): Promise<Doc<"users"> |
 
 /** Require a signed-in caller with a user row. */
 export async function requireUser(ctx: ReadCtx): Promise<Doc<"users">> {
-  const identity = await ctx.auth.getUserIdentity();
-  if (identity === null) {
+  if ((await ctx.auth.getUserIdentity()) === null) {
     throw appError("UNAUTHENTICATED", "You must be signed in.");
   }
-  const user = await ctx.db
-    .query("users")
-    .withIndex("by_clerkUserId", (q) => q.eq("clerkUserId", identity.subject))
-    .unique();
+  const user = await getCurrentUserOrNull(ctx);
   if (user === null) {
     throw appError("UNAUTHENTICATED", "Your account is not set up yet. Please reload and try again.");
   }
