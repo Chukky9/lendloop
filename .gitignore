@@ -1,0 +1,46 @@
+# dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# next.js
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# production
+build/
+dist/
+
+# env files (keep examples)
+.env
+.env.*
+!.env.example
+!.env.*.example
+!**/.env.example
+n8n/.env
+
+# convex local files
+.convex/
+convex/.env*
+
+# n8n local data
+n8n/data/
+.n8n/
+
+# testing
+coverage/
+
+# logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.log
+
+# misc
+.DS_Store
+*.pem
+.vercel
+.idea/
+.vscode/
