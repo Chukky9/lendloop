@@ -3,6 +3,7 @@ import { query, type QueryCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { ROLES, AUDIT_ACTIONS, LIMITS, LOAN_STATUSES, LOAN_STATUS, TOOL_STATUSES } from "../shared/constants";
 import { requireAdmin } from "./lib/authz";
+import { appError } from "./lib/errors";
 import { loadUsers } from "./lib/loaders";
 import { isOverdue, todayUtc } from "./lib/dates";
 
@@ -134,6 +135,9 @@ export const listAuditLogs = query({
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const entityType = args.entityType;
+    if (entityType === undefined && args.entityId !== undefined) {
+      throw appError("VALIDATION", "entityType is required when entityId is given.");
+    }
     let rows: Doc<"auditLogs">[];
     if (entityType !== undefined) {
       const entityId = args.entityId;

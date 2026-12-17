@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { api } from "../convex/_generated/api";
 import {
   AVAILABILITY,
+  LIMITS,
   ROLE,
   TOOL_CATEGORY,
   TOOL_CONDITION,
@@ -49,6 +50,24 @@ describe("tools.listPublicAvailable", () => {
     const tool = await insertTool(t, owner);
     await insertLoan(t, { toolId: tool, borrowerId: borrower, lenderId: owner, startDate: dayOffset(-3), dueDate: dayOffset(-1), returned: true });
     expect(await t.query(api.tools.listPublicAvailable, {})).toHaveLength(1);
+  });
+});
+
+describe("tools.listPublicAvailable pagination", () => {
+  it("keeps paging past on-loan tools until it has 100 available tools", async () => {
+    const t = setup();
+    const owner = await insertUser(t, { subject: "owner" });
+    const borrower = await insertUser(t, { subject: "borrower" });
+    // 60 older free tools, then 120 newer on-loan tools: a single 200-row read would miss most free ones.
+    for (let i = 0; i < 60; i++) await insertTool(t, owner, { name: `Free ${i}` });
+    for (let i = 0; i < 120; i++) {
+      const lent = await insertTool(t, owner, { name: `Lent ${i}` });
+      await insertLoan(t, { toolId: lent, borrowerId: borrower, lenderId: owner, startDate: dayOffset(0), dueDate: dayOffset(1) });
+    }
+    for (let i = 60; i < 150; i++) await insertTool(t, owner, { name: `Free ${i}` });
+    const list = await t.query(api.tools.listPublicAvailable, {});
+    expect(list).toHaveLength(100);
+    expect(list.every((r) => r.name.startsWith("Free"))).toBe(true);
   });
 });
 
@@ -108,6 +127,15 @@ describe("tools.listMine and getForEdit", () => {
     expect(mineRow.activeLoan?.dueDate).toBe(dayOffset(1));
     expect(mineRow.pendingRequestCount).toBe(1);
     expect(rows.find((r) => r.name === "Removed")!.availability).toBeNull();
+  });
+
+  it("trims the merged list to the page size", async () => {
+    const t = setup();
+    const owner = await insertUser(t, { subject: "owner" });
+    for (let i = 0; i < 40; i++) await insertTool(t, owner);
+    for (let i = 0; i < 40; i++) await insertTool(t, owner, { status: TOOL_STATUS.removed });
+    const rows = await t.withIdentity(identity({ subject: "owner" })).query(api.tools.listMine, {});
+    expect(rows).toHaveLength(LIMITS.listPageSize);
   });
 
   it("getForEdit is owner-only", async () => {
@@ -260,5 +288,6 @@ describe("admin views", () => {
     const byEntity = await asAdmin.query(api.admin.listAuditLogs, { entityType: "tool", entityId: id });
     expect(byEntity).toHaveLength(1);
     expect(await asAdmin.query(api.admin.listAuditLogs, { entityType: "loan" })).toHaveLength(0);
+    expect(await errorCode(asAdmin.query(api.admin.listAuditLogs, { entityId: id }))).toBe("VALIDATION");
   });
 });

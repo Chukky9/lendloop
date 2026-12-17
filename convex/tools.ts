@@ -56,21 +56,39 @@ function toolSnapshot(tool: Doc<"tools">): Record<string, unknown> {
   };
 }
 
-/** Public: available tools that are not on loan. Name and category only. */
+/** Page size used while scanning available tools for the public list. */
+const PUBLIC_SCAN_PAGE_SIZE = 50;
+
+/**
+ * Public: available tools that are not on loan. Name and category only, never owner details.
+ * Reads tools.by_status newest first in pages until it has PUBLIC_LIST_LIMIT tools or runs out,
+ * skipping tools with an active loan. Pages are index key ranges: every index implicitly ends
+ * with _creationTime, so each page continues strictly before the last row seen. (Convex allows
+ * only one .paginate() call per query, so cursor pagination cannot be looped here.)
+ */
 export const listPublicAvailable = query({
   args: {},
   handler: async (ctx) => {
-    const tools = await ctx.db
-      .query("tools")
-      .withIndex("by_status", (q) => q.eq("status", TOOL_STATUS.available))
-      .order("desc")
-      .take(PUBLIC_LIST_LIMIT * 2);
     const onLoan = await activeLoanToolIds(ctx);
     const result: { _id: Id<"tools">; name: string; category: Doc<"tools">["category"] }[] = [];
-    for (const tool of tools) {
-      if (onLoan.has(tool._id)) continue;
-      result.push({ _id: tool._id, name: tool.name, category: tool.category });
-      if (result.length === PUBLIC_LIST_LIMIT) break;
+    let before: number | null = null;
+    while (result.length < PUBLIC_LIST_LIMIT) {
+      const upper: number | null = before;
+      const page: Doc<"tools">[] = await ctx.db
+        .query("tools")
+        .withIndex("by_status", (q) => {
+          const byStatus = q.eq("status", TOOL_STATUS.available);
+          return upper === null ? byStatus : byStatus.lt("_creationTime", upper);
+        })
+        .order("desc")
+        .take(PUBLIC_SCAN_PAGE_SIZE);
+      for (const tool of page) {
+        if (onLoan.has(tool._id)) continue;
+        result.push({ _id: tool._id, name: tool.name, category: tool.category });
+        if (result.length === PUBLIC_LIST_LIMIT) break;
+      }
+      if (page.length < PUBLIC_SCAN_PAGE_SIZE) break;
+      before = page[page.length - 1]._creationTime;
     }
     return result;
   },
@@ -131,7 +149,10 @@ export const listMine = query({
           .take(LIMITS.listPageSize),
       ),
     );
-    const tools = perStatus.flat().sort((a, b) => b._creationTime - a._creationTime);
+    const tools = perStatus
+      .flat()
+      .sort((a, b) => b._creationTime - a._creationTime)
+      .slice(0, LIMITS.listPageSize);
 
     // Batch: the caller's active loans (by_lender) and pending incoming requests
     // (by_lender_status), each one indexed read, joined in memory. No per-tool queries.

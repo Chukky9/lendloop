@@ -1,3 +1,4 @@
+import type { UserIdentity } from "convex/server";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import { ROLE } from "../../shared/constants";
@@ -5,9 +6,15 @@ import { appError } from "./errors";
 
 type ReadCtx = QueryCtx | MutationCtx;
 
-/** Look up the signed-in user's row via users.by_clerkUserId, or null. */
-export async function getCurrentUserOrNull(ctx: ReadCtx): Promise<Doc<"users"> | null> {
-  const identity = await ctx.auth.getUserIdentity();
+/**
+ * Look up the signed-in user's row via users.by_clerkUserId, or null.
+ * Pass an already-read identity to avoid reading it again.
+ */
+export async function getCurrentUserOrNull(
+  ctx: ReadCtx,
+  knownIdentity?: UserIdentity | null,
+): Promise<Doc<"users"> | null> {
+  const identity = knownIdentity === undefined ? await ctx.auth.getUserIdentity() : knownIdentity;
   if (identity === null) return null;
   return await ctx.db
     .query("users")
@@ -17,10 +24,11 @@ export async function getCurrentUserOrNull(ctx: ReadCtx): Promise<Doc<"users"> |
 
 /** Require a signed-in caller with a user row. */
 export async function requireUser(ctx: ReadCtx): Promise<Doc<"users">> {
-  if ((await ctx.auth.getUserIdentity()) === null) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (identity === null) {
     throw appError("UNAUTHENTICATED", "You must be signed in.");
   }
-  const user = await getCurrentUserOrNull(ctx);
+  const user = await getCurrentUserOrNull(ctx, identity);
   if (user === null) {
     throw appError("UNAUTHENTICATED", "Your account is not set up yet. Please reload and try again.");
   }

@@ -128,6 +128,23 @@ describe("borrowRequests.approve", () => {
     expect(await errorCode(t.withIdentity(identity({ subject: "lender" })).mutation(api.borrowRequests.approve, { requestId: req }))).toBe("CONFLICT");
   });
 
+  it("allows creating a request while the tool is on loan, but approval waits until the loan is returned", async () => {
+    const { t, lender, other, tool } = await scene();
+    const loan = await insertLoan(t, { toolId: tool, borrowerId: other, lenderId: lender, startDate: dayOffset(0), dueDate: dayOffset(2) });
+    const req = await t
+      .withIdentity(identity({ subject: "borrower" }))
+      .mutation(api.borrowRequests.create, { toolId: tool, startDate: dayOffset(5), endDate: dayOffset(6) });
+    expect((await t.run((ctx) => ctx.db.get(req)))?.status).toBe(REQUEST_STATUS.pending);
+
+    const asLender = t.withIdentity(identity({ subject: "lender" }));
+    expect(await errorCode(asLender.mutation(api.borrowRequests.approve, { requestId: req }))).toBe("CONFLICT");
+    expect((await t.run((ctx) => ctx.db.get(req)))?.status).toBe(REQUEST_STATUS.pending);
+
+    await asLender.mutation(api.loans.markReturned, { loanId: loan });
+    const newLoan = await asLender.mutation(api.borrowRequests.approve, { requestId: req });
+    expect((await t.run((ctx) => ctx.db.get(newLoan)))?.status).toBe(LOAN_STATUS.active);
+  });
+
   it("auto-declines overlapping pending requests but keeps non-overlapping ones", async () => {
     const { t, lender, borrower, other, tool } = await scene();
     const target = await insertRequest(t, { toolId: tool, borrowerId: borrower, lenderId: lender, startDate: dayOffset(2), endDate: dayOffset(5) });
