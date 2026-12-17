@@ -108,6 +108,61 @@ export type RecipientRole = (typeof RECIPIENT_ROLES)[number];
 export const AUTOMATION_SOURCES = ["convex", "n8n"] as const;
 export type AutomationSource = (typeof AUTOMATION_SOURCES)[number];
 
+/** Named lookups derived from the arrays above, so code never repeats the literals. */
+export const ROLE = { user: ROLES[0], admin: ROLES[1] } as const satisfies Record<Role, Role>;
+
+export const TOOL_STATUS = {
+  available: TOOL_STATUSES[0],
+  removed: TOOL_STATUSES[1],
+} as const satisfies Record<ToolStatus, ToolStatus>;
+
+export const REQUEST_STATUS = {
+  pending: REQUEST_STATUSES[0],
+  approved: REQUEST_STATUSES[1],
+  declined: REQUEST_STATUSES[2],
+  cancelled: REQUEST_STATUSES[3],
+} as const satisfies Record<RequestStatus, RequestStatus>;
+
+export const LOAN_STATUS = {
+  active: LOAN_STATUSES[0],
+  returned: LOAN_STATUSES[1],
+} as const satisfies Record<LoanStatus, LoanStatus>;
+
+export const AUDIT_ACTOR = {
+  user: AUDIT_ACTOR_TYPES[0],
+  system: AUDIT_ACTOR_TYPES[1],
+  integration: AUDIT_ACTOR_TYPES[2],
+} as const satisfies Record<AuditActorType, AuditActorType>;
+
+export const AUDIT_ENTITY = {
+  user: AUDIT_ENTITY_TYPES[0],
+  tool: AUDIT_ENTITY_TYPES[1],
+  borrowRequest: AUDIT_ENTITY_TYPES[2],
+  loan: AUDIT_ENTITY_TYPES[3],
+  integrationEvent: AUDIT_ENTITY_TYPES[4],
+  automationLog: AUDIT_ENTITY_TYPES[5],
+} as const satisfies Record<AuditEntityType, AuditEntityType>;
+
+export const TOOL_CATEGORY = Object.fromEntries(TOOL_CATEGORIES.map((c) => [c.value, c.value])) as {
+  readonly [K in ToolCategory]: K;
+};
+
+export const TOOL_CONDITION = Object.fromEntries(TOOL_CONDITIONS.map((c) => [c.value, c.value])) as {
+  readonly [K in ToolCondition]: K;
+};
+
+export const AUTOMATION_KIND = Object.fromEntries(AUTOMATION_KINDS.map((k) => [k, k])) as {
+  readonly [K in AutomationKind]: K;
+};
+
+export const AUTOMATION_STATUS = Object.fromEntries(AUTOMATION_STATUSES.map((k) => [k, k])) as {
+  readonly [K in AutomationStatus]: K;
+};
+
+export const AUTOMATION_SOURCE = Object.fromEntries(AUTOMATION_SOURCES.map((k) => [k, k])) as {
+  readonly [K in AutomationSource]: K;
+};
+
 export const ERROR_CODES = [
   "UNAUTHENTICATED",
   "FORBIDDEN",

@@ -10,7 +10,5 @@ export default defineConfig({
   test: {
     environment: "edge-runtime",
     include: ["tests/**/*.test.ts"],
-    // No test files exist until phase C2; remove once tests are added.
-    passWithNoTests: true,
   },
 });
