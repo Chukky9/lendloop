@@ -55,7 +55,28 @@ const TEXT_PATTERNS = [
   { re: /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i, why: "contains an email address" },
   { re: /\bn8n\.cloud\b/i, why: "contains an n8n Cloud instance host" },
   { re: /\$env\b/, why: "reads n8n environment variables" },
+  {
+    // Basic or Bearer followed by a credential value. The bare words "base64" or header names do not match.
+    re: /\b(Basic|Bearer)\s+[A-Za-z0-9._~+/=-]{8,}/i,
+    why: "looks like a Basic or Bearer authorization header",
+  },
 ];
+
+/**
+ * Long base64-looking tokens (32+ characters) that mix upper case, lower case and digits,
+ * which is typical of encoded secrets or keys. Plain identifiers, paths and words such as
+ * "base64" do not mix all three, and hex strings are reported by the hex pattern above.
+ */
+const BASE64_RE = /(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{32,}={0,2}(?![A-Za-z0-9+/=_-])/g;
+
+function findBase64Secrets(text) {
+  const found = [];
+  for (const m of text.matchAll(BASE64_RE)) {
+    const t = m[0];
+    if (/[a-z]/.test(t) && /[A-Z]/.test(t) && /[0-9]/.test(t) && !/^[0-9a-f]+$/i.test(t)) found.push(t);
+  }
+  return found;
+}
 
 const URL_RE = /\b(?:https?|wss?):\/\/[^\s"'`\\<>]+/gi;
 
@@ -137,11 +158,17 @@ export function checkExportText(text) {
     const m = text.match(re);
     if (m) problems.push(why + ": " + m[0].slice(0, 60));
   }
+  for (const t of findBase64Secrets(text)) {
+    problems.push("long base64-like string, which could be a secret: " + t.slice(0, 60));
+  }
   return problems;
 }
 
-/** Check every .json file in a directory. */
-export function checkDirectory(dir) {
+/**
+ * Check every .json file in a directory. With requireExpected, also fail when one of
+ * EXPECTED_FILES is missing (used for the default n8n/workflows directory).
+ */
+export function checkDirectory(dir, { requireExpected = false } = {}) {
   const results = [];
   let files;
   try {
@@ -150,6 +177,10 @@ export function checkDirectory(dir) {
     return { ok: false, results: [{ file: dir, problems: ["directory not found"] }] };
   }
   if (files.length === 0) results.push({ file: dir, problems: ["no .json files found"] });
+  if (requireExpected) {
+    const missing = EXPECTED_FILES.filter((f) => !files.includes(f));
+    if (missing.length > 0) results.push({ file: dir, problems: missing.map((f) => "missing expected file " + f) });
+  }
   for (const file of files) {
     const full = join(dir, file);
     if (!statSync(full).isFile()) continue;
@@ -159,8 +190,9 @@ export function checkDirectory(dir) {
 }
 
 function main() {
-  const dir = argv[2] ?? join(cwd(), "n8n", "workflows");
-  const { ok, results } = checkDirectory(dir);
+  const custom = argv[2] !== undefined;
+  const dir = custom ? argv[2] : join(cwd(), "n8n", "workflows");
+  const { ok, results } = checkDirectory(dir, { requireExpected: !custom });
   for (const { file, problems } of results) {
     if (problems.length === 0) {
       stdout.write("ok    " + file + "\n");

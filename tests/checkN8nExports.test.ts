@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkDirectory, checkExportText } from "@/scripts/check-n8n-exports.mjs";
+import { checkDirectory, checkExportText, EXPECTED_FILES } from "@/scripts/check-n8n-exports.mjs";
 
 /**
  * Tests for scripts/check-n8n-exports.mjs. Failing fixtures are built in a temporary
@@ -120,6 +120,58 @@ describe("check-n8n-exports", () => {
       expect(res.out).toContain("FAIL  request-notification.json");
     });
   }
+
+  const extraCases: { name: string; note: string; expect: RegExp }[] = [
+    {
+      name: "long bare base64 string",
+      note: "dGhpc0lzQVNlY3JldEtleUZvclVuaXRUZXN0czEyMw==",
+      expect: /long base64-like string/,
+    },
+    {
+      name: "long base64url string",
+      note: "QWxhZGRpbjpvcGVuIHNlc2FtZS1LZXlfMTIzNDU2Nzg5MA",
+      expect: /long base64-like string/,
+    },
+    { name: "Bearer authorization header", note: "Authorization: Bearer abc123XYZ789token", expect: /Bearer authorization header/ },
+    { name: "Basic authorization header", note: "authorization: Basic dXNlcjpwYXNzd29yZA==", expect: /Basic .* authorization header/ },
+  ];
+  for (const c of extraCases) {
+    it("fails on " + c.name, () => {
+      const wf = clean();
+      cryptoNode(wf).notes = c.note;
+      expect(checkExportText(JSON.stringify(wf)).join("\n")).toMatch(c.expect);
+      const dir = fixtureDir({ "request-notification.json": wf });
+      const res = run(dir);
+      expect(res.code).toBe(1);
+      expect(res.out).toContain("FAIL  request-notification.json");
+    });
+  }
+
+  it("does not flag base64 decode calls, header names or long identifiers in Code nodes", () => {
+    const wf = clean();
+    cryptoNode(wf).notes =
+      "Buffer.from(binary.data.data, 'base64').toString('utf8'); headers['x-lendloop-idempotency-key']; " +
+      "const basicCheck = 1; bearer; Basic; aVeryLongCamelCaseIdentifierWithoutDigitsABCDEF; " +
+      "/integrations/loans/overdue; LENDLOOP_N8N_TO_CONVEX_SECRET";
+    expect(checkExportText(JSON.stringify(wf))).toEqual([]);
+  });
+
+  it("fails when an expected workflow file is missing from the default directory check", () => {
+    const all = Object.fromEntries(
+      EXPECTED_FILES.map((f) => [f, readFileSync(join(EXPORTS, f), "utf8")]),
+    );
+    expect(checkDirectory(fixtureDir(all), { requireExpected: true }).ok).toBe(true);
+
+    const partial = { ...all };
+    delete partial["error-handler.json"];
+    const dir = fixtureDir(partial);
+    const result = checkDirectory(dir, { requireExpected: true });
+    expect(result.ok).toBe(false);
+    expect(JSON.stringify(result)).toContain("missing expected file error-handler.json");
+    // A custom directory (fixtures) is not required to hold all three files.
+    expect(checkDirectory(dir).ok).toBe(true);
+    expect(run(dir).code).toBe(0);
+  });
 
   it("fails on invalid JSON", () => {
     expect(checkExportText("{ not json").join("\n")).toMatch(/invalid JSON/);
