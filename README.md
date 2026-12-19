@@ -245,7 +245,49 @@ How signing works in the workflows:
 - Calls from n8n to Convex send the exact JSON body that was signed and time out after 10 seconds. Each has Retry On Fail on with Max Tries 3, so a call is tried at most 3 times, counting the first try. The wait between tries is 2000 ms for the status callback and the reminder write-back, and 5000 ms for the overdue fetch and the error report.
 - These retries cover network errors, timeouts and non-2xx responses. The reminder write-back does not use "never error", so a 4xx or 5xx is retried too. If it still fails after the third try, it goes to the node's error output, which feeds "Collect results" together with the success output. If any write-back failed, the run ends with Stop and Error, which starts the error workflow.
 
-These files were written by hand and checked offline by `tests/n8nWorkflows.test.ts`. They have not been imported into n8n Cloud yet. After import, create the two Crypto credentials, select them on the Crypto nodes, replace the Convex site URL, and set **Settings → Error workflow** to "LendLoop – Error handler" on the other two workflows. The error workflow reference is an instance-specific id, so it is not in the JSON.
+These files were written by hand in D2, because there was no instance access to export from. For D3 they were normalised and scrubbed the way a real export would be: the empty `pinData` object was removed, and the files were checked for secrets, ids and instance data. They were not exported from n8n Cloud. `tests/n8nWorkflows.test.ts` checks their structure and signing, and `npm run check:n8n` (`scripts/check-n8n-exports.mjs`) fails if an export contains a secret, a credential id, a workflow, webhook or version id, a URL other than the placeholder, pinned data, static data or other identifying data.
+
+### n8n Cloud setup
+
+The n8n Cloud trial has no API access, so everything is done in the n8n UI.
+
+1. **Import.** In n8n, create a workflow and use **Import from File** to import `n8n/workflows/error-handler.json` first, then `request-notification.json` and `overdue-reminders.json`. Check that the names are "LendLoop – Error handler", "LendLoop – Request notification" and "LendLoop – Overdue reminders", and that each workflow's settings use the timezone Africa/Lagos.
+2. **Credentials.** Create two credentials of type **Crypto**:
+   - "LendLoop Convex→n8n HMAC": the **Hmac Secret** is the value of `LENDLOOP_CONVEX_TO_N8N_SECRET` on the Convex deployment.
+   - "LendLoop n8n→Convex HMAC": the **Hmac Secret** is the value of `LENDLOOP_N8N_TO_CONVEX_SECRET` on the Convex deployment.
+
+   Open each Crypto node and select the credential with the matching name. "HMAC (Convex to n8n)" uses "LendLoop Convex→n8n HMAC". All other Crypto nodes use "LendLoop n8n→Convex HMAC".
+3. **Convex URL.** Replace `https://your-deployment.convex.site` with your deployment's `.convex.site` URL. It is in the Config node of the request notification and overdue reminders workflows, and in "Summarize failure" in the error handler.
+4. **Error workflow.** In "LendLoop – Request notification" and "LendLoop – Overdue reminders", open **Settings** and set **Error workflow** to "LendLoop – Error handler".
+5. **Activate.** Publish (activate) the error handler first, then the other two. The production webhook URL of the request notification workflow is `<n8n base URL>/webhook/lendloop-request-events`.
+6. **Environment variables on the Convex side.** Set them on the Convex deployment (see `.env.convex.example`):
+   - `LENDLOOP_N8N_TO_CONVEX_SECRET` and `LENDLOOP_CONVEX_TO_N8N_SECRET`: two different random values, for example from `openssl rand -hex 32`.
+   - `N8N_WEBHOOK_BASE_URL`: the public https base URL of the n8n instance.
+   - `N8N_REQUEST_EVENTS_PATH`: optional, defaults to `/webhook/lendloop-request-events`.
+
+   n8n Cloud manages its own environment, and the workflows do not read `$env`. The n8n side is configured with the credentials and the Config values above.
+
+### End-to-end checks
+
+Checked offline (these run in `npm run test` and `npm run check:n8n`):
+
+- The three exports parse, have a sound structure, and contain no secrets, credential ids, workflow ids or instance URLs.
+- The n8n signing recipe matches `convex/lib/hmac.ts` in both directions: a Convex-signed webhook passes the workflow's signature check, and every request n8n signs is accepted by `verifyRequest` with the expected idempotency key.
+- Tampered bodies, the wrong secret, stale timestamps and missing headers fail the workflow's signature check.
+- Duplicate detection keeps the last 500 keys, and failed reminder write-backs are counted.
+- The Convex side is covered by `tests/dispatch.test.ts` and `tests/http.test.ts`: signed delivery, retries, skipped events, idempotent write-backs and error reports.
+
+The following checks need the live n8n Cloud instance and a Convex deployment. **They have not been run yet.**
+
+- [ ] After setup, create a borrow request in the app. The n8n execution list shows a successful "LendLoop – Request notification" run with the mock notification in its log, and the event in `integrationEvents` is `delivered`.
+- [ ] Send the same signed event again (same idempotency key). n8n answers `{ ok: true, duplicate: true }` and does not notify again.
+- [ ] Send a webhook with a wrong signature, and one with a timestamp older than 300 s. Both get 401, and nothing is written to Convex.
+- [ ] Approve, decline, cancel and return; each sends its own notification to the right recipient.
+- [ ] Run "LendLoop – Overdue reminders" manually with an overdue loan. The log shows the mock reminder, `automationLogs` gets an `overdue_reminder` row, and running it again the same day does not add a second row.
+- [ ] Replay a reminder write-back with `node scripts/sign-request.mjs POST /integrations/reminders ...` using the same loan and date; the second call is a duplicate.
+- [ ] Force a failure: set the Config URL to a wrong Convex URL and run the overdue workflow. The write-backs fail after retries, the run fails, and the error workflow writes an `error_report` row to `automationLogs`.
+- [ ] Stop n8n (or unpublish the webhook) and trigger an event. Convex retries on its schedule and ends with `failed`, with an automation log and audit row.
+- [ ] Export the workflows from n8n again, scrub them, and run `npm run check:n8n`.
 
 
 What works now: every trigger point writes an `integrationEvents` row and schedules `internal.integrations.dispatch.dispatchEvent`. That action:
@@ -258,8 +300,7 @@ What works now: every trigger point writes an `integrationEvents` row and schedu
 
 Until the workflows are imported and published on n8n Cloud, deliveries will usually get a 404 (no published webhook), so events end up `failed`.
 
-- TODO(n8n)[D2]: import the workflows into n8n Cloud, create their credentials, set the error workflow and run live tests.
-- TODO(n8n)[D3]: workflow exports and end-to-end checks.
+The remaining live steps are listed under [End-to-end checks](#end-to-end-checks).
 
 ## Integration security: HMAC scheme
 
@@ -345,9 +386,10 @@ npm run typecheck
 npm run lint
 npm run test     # vitest + convex-test, no deployment needed
 npm run build
+npm run check:n8n  # scans n8n/workflows for secrets and identifying data
 ```
 
-The tests cover users and roles, tools, borrow requests, loans, audit rows, outbound dispatch, the HMAC helper (checked against Node's `crypto`), the HTTP endpoints (valid, tampered, stale, future, missing headers, wrong secret, duplicate keys) and UI helpers.
+The tests cover users and roles, tools, borrow requests, loans, audit rows, outbound dispatch, the HMAC helper (checked against Node's `crypto`), the HTTP endpoints (valid, tampered, stale, future, missing headers, wrong secret, duplicate keys), the n8n workflow definitions, the n8n export checker (including failing fixtures) and UI helpers.
 
 **Manual walkthrough** (needs Clerk and Convex credentials):
 1. Signed out, `/` shows the name, tagline, available tools (name and category) and the sign-in button.
@@ -375,8 +417,8 @@ convex/integrations/ Outbound dispatch, overdue query, reminder and event status
 convex/lib/          Authz, audit, logging, dates, validation, HMAC, idempotency, signed HTTP wrapper
 lib/                 Client helpers: error mapping, labels, date formatting, mutation hook
 shared/constants.ts  Single source of truth for roles, categories, statuses, limits and HMAC settings
-scripts/             sign-request.mjs for manual endpoint testing
-n8n/workflows/       n8n workflow definitions (request notification, overdue reminders, error handler)
+scripts/             sign-request.mjs for manual endpoint testing, check-n8n-exports.mjs for scanning n8n exports
+n8n/workflows/       n8n workflow exports (request notification, overdue reminders, error handler)
 tests/               vitest + convex-test suites
 docs/                PLAN.md, WORKFLOW.md, PRODUCTION.md
 ```

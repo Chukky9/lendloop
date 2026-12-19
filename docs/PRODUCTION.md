@@ -6,7 +6,7 @@ LendLoop is a take-home build. This note lists what I would change before runnin
 
 - **Separate environments.** Use a Convex production deployment and a Clerk production instance, separate from development. Production Clerk instances need their own domain and DNS records, and the production Frontend API URL goes into `CLERK_JWT_ISSUER_DOMAIN` on the production deployment.
 - **Secrets.** Keep secrets in the hosting provider and Convex environment settings only. Generate HMAC secrets with `openssl rand -hex 32` and keep the two directions different.
-- **CI.** Run `npm run typecheck`, `npm run lint`, `npm run test` and `npm run build` on every pull request, plus `npm audit` for dependency vulnerabilities.
+- **CI.** Run `npm run typecheck`, `npm run lint`, `npm run test`, `npm run check:n8n` and `npm run build` on every pull request, plus `npm audit` for dependency vulnerabilities.
 
 ## Authentication and users
 
@@ -24,7 +24,8 @@ LendLoop is a take-home build. This note lists what I would change before runnin
 
 - Run n8n on Postgres with queue mode and persistent volumes.
 - n8n Cloud already provides a stable https URL. Review the plan's execution limits and retention.
-- Keep workflow exports in version control (without credentials) as a backup.
+- Keep workflow exports in version control as a backup, and run `npm run check:n8n` before committing them.
+- Export workflows from n8n and commit the scrubbed export once they have been imported and tested, so the repository matches what runs.
 
 ## Notifications
 

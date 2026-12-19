@@ -999,7 +999,7 @@ Stored in `n8n/workflows/`. Names prefixed "LendLoop – ". Each workflow sets *
 
 ### 15.4 n8n Cloud
 
-No local n8n stack. An n8n Cloud trial exists but has no API access, so the workflow definitions are written by hand in `n8n/workflows/` and checked offline by `tests/n8nWorkflows.test.ts` (D2). They are imported into n8n Cloud and re-exported, scrubbed, in D3. The Convex → n8n URL is `N8N_WEBHOOK_BASE_URL`; signing secrets live in Convex env vars and n8n credentials, never in exported JSON.
+No local n8n stack. An n8n Cloud trial exists but has no API access, so the workflow definitions are written by hand in `n8n/workflows/` and checked offline by `tests/n8nWorkflows.test.ts` (D2). In D3 they were normalised and scrubbed like a real export and guarded by `scripts/check-n8n-exports.mjs`; importing them into n8n Cloud is still open. The Convex → n8n URL is `N8N_WEBHOOK_BASE_URL`; signing secrets live in Convex env vars and n8n credentials, never in exported JSON.
 
 ## 16. Environment variables
 
@@ -1253,6 +1253,7 @@ rg -n -i "secret|key" --glob '!package-lock.json' . | rg -v 'example|PLAN|README
 **Reviewer verifies:** execution logs / Convex `automationLogs` and `integrationEvents` states; replay tests.
 
 #### D3 — Exports, README n8n sections, final E2E
+**Status (offline):** the workflows have not been imported into n8n Cloud, so there is no real export. The hand-written files in `n8n/workflows/` were normalised and scrubbed the way an export would be (the empty `pinData` removed; checked for secrets, ids and instance data) and say so in the README. `scripts/check-n8n-exports.mjs` (`npm run check:n8n`) rejects secrets, credential ids, workflow, webhook and version ids, URLs other than the placeholder, pinData, static data and other identifying data; `tests/checkN8nExports.test.ts` covers it with failing fixtures. There is no CI setup in the repository, so the checker is an npm script only. The README has the n8n UI setup steps and splits the end-to-end checks into offline checks and a manual live checklist, which has not been run. Credential names are kept, because the setup steps and the checker rely on them; only credential ids are removed.
 **Scope:** Export workflows to `n8n/workflows/`, scrub credential ids/names and any secrets, `scripts/check-n8n-exports.mjs`, README n8n Cloud setup/architecture, production note n8n items, full E2E.
 **Files:** `n8n/workflows/*.json`, `scripts/check-n8n-exports.mjs`, `README.md`, `docs/PRODUCTION.md`.
 **Acceptance:** DEL-2, DEL-3, DEL-4 complete; export scan finds no secrets. Standards check passes.

@@ -205,7 +205,7 @@ describe("n8n workflow files: structure", () => {
       expect(text).not.toMatch(/sk_(live|test)_|pk_(live|test)_/);
       expect(text).not.toMatch(/LENDLOOP_[A-Z_]*SECRET\s*[:=]\s*\S/);
       expect(workflows[file]).not.toHaveProperty("id");
-      expect(Object.keys((workflows[file] as unknown as { pinData: object }).pinData)).toHaveLength(0);
+      expect(workflows[file]).not.toHaveProperty("pinData");
       const urls = text.match(/https?:\/\/[^"'\s]+/g) ?? [];
       for (const url of urls) expect(url).toBe(PLACEHOLDER_CONVEX_URL);
     }
