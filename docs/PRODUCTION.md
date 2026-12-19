@@ -25,6 +25,7 @@ LendLoop is a take-home build. This note lists what I would change before runnin
 - Stay on n8n Cloud, which manages the database, scaling and storage. If self-hosting is ever needed, run n8n on Postgres with queue mode and persistent volumes.
 - n8n Cloud already provides a stable https URL. Review the plan's execution limits and retention.
 - Keep workflow exports in version control as a backup, and run `npm run check:n8n` before committing them.
+- Keep the Crypto nodes on version 2, which takes the HMAC secret from a Crypto credential (Hmac Secret field). Version 1 stores the secret in the node itself, so `npm run check:n8n` rejects it.
 - Export workflows from n8n and commit the scrubbed export once they have been imported and tested, so the repository matches what runs.
 
 ## Notifications

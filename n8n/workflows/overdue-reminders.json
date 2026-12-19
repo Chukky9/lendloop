@@ -57,7 +57,7 @@
       },
       "name": "HMAC GET",
       "type": "n8n-nodes-base.crypto",
-      "typeVersion": 1,
+      "typeVersion": 2,
       "position": [
         660,
         300
@@ -202,7 +202,7 @@
       },
       "name": "HMAC reminder",
       "type": "n8n-nodes-base.crypto",
-      "typeVersion": 1,
+      "typeVersion": 2,
       "position": [
         2200,
         200

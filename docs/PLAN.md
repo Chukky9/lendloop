@@ -194,7 +194,7 @@ Clerk webhooks (svix) are listed as a production improvement (to catch deletions
 ### 3.5 n8n facts (for the deferred phases)
 
 - **Webhook node:** option **Raw Body** makes the node receive the body unparsed (exposed as binary data on the item), which allows verifying the HMAC over the exact bytes. **Respond: Using 'Respond to Webhook' Node** lets the workflow return specific status codes (401/409) via a **Respond to Webhook** node.
-- **Crypto node:** the **Hmac** action supports SHA256 with HEX/BASE64 output and takes the secret from an **n8n Crypto credential** ("Hmac Secret"), so the secret never appears in the workflow JSON.
+- **Crypto node (version 2):** the **Hmac** action supports SHA256 with HEX/BASE64 output and takes the secret from an **n8n Crypto credential** ("Hmac Secret"), so the secret never appears in the workflow JSON.
 - **Code node:** `require('crypto')` works only if `NODE_FUNCTION_ALLOW_BUILTIN=crypto` is set (disabled by default). We avoid this dependency by using the Crypto node.
 - **`$env` access:** `N8N_BLOCK_ENV_ACCESS_IN_NODE` defaults to `true`; expressions cannot read env vars unless it is set to `false`. Therefore URLs/secrets used by workflows come from **credentials** (Crypto credentials for secrets; the Convex base URL is not secret and is set in a config node) — we keep `N8N_BLOCK_ENV_ACCESS_IN_NODE` at its secure default.
 - **Schedule Trigger:** daily at a chosen hour/minute; uses workflow timezone, else instance timezone (default America/New_York). Set `GENERIC_TIMEZONE=Africa/Lagos` and `TZ=Africa/Lagos`.
@@ -964,7 +964,7 @@ Stored in `n8n/workflows/`. Names prefixed "LendLoop – ". Each workflow sets *
 ### 15.1 LendLoop – Request notification (`request-notification.json`)
 1. **Webhook** — POST, path `lendloop-request-events`, Options: **Raw Body = on**, Respond: **Using 'Respond to Webhook' Node**.
 2. **Code: Build canonical string** — read the raw body from binary: through `await this.helpers.getBinaryDataBuffer(0, 'data')` when n8n stores the binary data (`binary.data.id` is set), otherwise decode the base64 in `binary.data.data`; convert to utf8. There is no fallback to the parsed `body`, so a request without raw binary data gets an empty body and fails the signature check. Read headers, output `canonical`, the raw body text, received signature/timestamp/key.
-3. **Crypto: HMAC** — action Hmac, SHA256, HEX, value `{{ $json.canonical }}`, credential "LendLoop Convex→n8n HMAC".
+3. **Crypto: HMAC** (version 2) — action Hmac, SHA256, HEX, value `{{ $json.canonical }}`, credential "LendLoop Convex→n8n HMAC".
 4. **IF: signature valid** — compare `'v1=' + hmac` with received signature AND timestamp within 300 s.
    - false → **Respond 401** `{ "error": "unauthorized" }`.
    - true → continue.
@@ -972,7 +972,7 @@ Stored in `n8n/workflows/`. Names prefixed "LendLoop – ". Each workflow sets *
 6. **Code: Mock notify** — parse the raw body, use only recipient display name, tool name, event type and dates, and compose the message text.
 7. The same node logs the message as JSON with `console.log` (the execution log is the mock notification). Optionally a Discord/Slack node later.
 8. **Code/Set: Build status callback canonical** — body `{ eventId, kind: "request_notification", status: "sent" }`, key `status:{eventId}:sent`.
-9. **Crypto: HMAC** — credential "LendLoop n8n→Convex HMAC".
+9. **Crypto: HMAC** (version 2) — credential "LendLoop n8n→Convex HMAC".
 10. **HTTP Request: Report status to Convex** — POST `{{ $('Config').item.json.convexSiteUrl }}/integrations/events/status`; Retry On Fail: on, Max Tries 3, Wait 2000 ms; Timeout 10000 ms. Base URL from a **Config** Set node at the start (not secret) — or from a credential if preferred.
 11. **Code: Remember key** stores the incoming idempotency key in static workflow data (last 500 keys), then **Respond 200** `{ ok: true }`. **Config** (Set) with `convexSiteUrl` sits before step 6.
 
@@ -980,26 +980,26 @@ Stored in `n8n/workflows/`. Names prefixed "LendLoop – ". Each workflow sets *
 1. **Schedule Trigger** — Days: every 1 day, at 08:00.
 2. **Config** (Code) — outputs `convexSiteUrl` and `today` (UTC date, `YYYY-MM-DD`, matching Convex).
 3. **Code: Build GET canonical** — empty body, key `overdue:{today}:{{$execution.id}}`.
-4. **Crypto: HMAC** (n8n→Convex credential).
+4. **Crypto: HMAC** (version 2, n8n→Convex credential).
 5. **HTTP Request: GET overdue** — Retry On Fail 3 × 5000 ms; Include response status. **Code: Check overdue response** throws if the status is not 200, so the run fails and the error workflow runs.
 6. **IF: any loans** — a 200 with no `loans` field counts as no loans. No loans → end.
 7. **Split Out** — one item per loan. All loans are processed as a batch, without Loop Over Items.
 8. **Mock reminder** — log message to borrower (minimal fields).
 9. **Code: Build reminder canonical** — body `{ loanId, reminderDate, status: "sent" }`, key `reminder:{loanId}:{today}`.
-10. **Crypto: HMAC**.
+10. **Crypto: HMAC** (version 2).
 11. **HTTP Request: POST /integrations/reminders** — Retry On Fail 3 × 2000 ms; On Error: Continue (error output). Without "never error", 4xx and 5xx responses throw and are retried like network errors. After the last try, a failed write-back goes to the error output. Both the success output and the error output connect to **Code: Collect results**, which counts items with an `error` field or `statusCode >= 300` as failed.
 12. **IF: any failures** → **Stop and Error** (triggers error workflow) so failures are visible.
 
 ### 15.3 LendLoop – Error handler (`error-handler.json`)
 1. **Error Trigger**.
 2. **Code: Summarize failure** — workflow name, execution id/url, last node, error message (truncate 200 chars).
-3. **Code: Build error report canonical** + **Crypto HMAC** (n8n→Convex), key `run:{encodeURIComponent(workflow)}:{encodeURIComponent(executionId)}` (percent-encoded parts, matching `convex/lib/idempotency.ts`; see §9.8).
+3. **Code: Build error report canonical** + **Crypto HMAC** (version 2, n8n→Convex), key `run:{encodeURIComponent(workflow)}:{encodeURIComponent(executionId)}` (percent-encoded parts, matching `convex/lib/idempotency.ts`; see §9.8).
 4. **HTTP Request: POST /integrations/events/status** with `kind: "error_report"`; Retry On Fail 3 × 5000 ms.
 5. Optional: log.
 
 ### 15.4 n8n Cloud
 
-No local n8n stack. An n8n Cloud trial exists but has no API access, so the workflow definitions are written by hand in `n8n/workflows/` and checked offline by `tests/n8nWorkflows.test.ts` (D2). In D3 they were normalised and scrubbed like a real export and guarded by `scripts/check-n8n-exports.mjs`; importing them into n8n Cloud is still open. The Convex → n8n URL is `N8N_WEBHOOK_BASE_URL`; signing secrets live in Convex env vars and n8n credentials, never in exported JSON.
+No local n8n stack. An n8n Cloud trial exists but has no API access, so the workflow definitions are written by hand in `n8n/workflows/` and checked offline by `tests/n8nWorkflows.test.ts` (D2). In D3 they were normalised and scrubbed like a real export and guarded by `scripts/check-n8n-exports.mjs`; importing them into n8n Cloud is still open. In D4 the 5 Crypto nodes were changed to version 2, which reads the HMAC secret from a Crypto credential (Hmac Secret field); version 1 kept the secret as a node field. Credential references use the key `crypto` and a name only, with no credential id. The Convex → n8n URL is `N8N_WEBHOOK_BASE_URL`; signing secrets live in Convex env vars and n8n credentials, never in exported JSON.
 
 ## 16. Environment variables
 

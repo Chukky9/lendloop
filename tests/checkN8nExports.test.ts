@@ -173,6 +173,57 @@ describe("check-n8n-exports", () => {
     expect(run(dir).code).toBe(0);
   });
 
+  const cryptoCases: { name: string; mutate: (n: Wf) => void; expect: RegExp }[] = [
+    { name: "Crypto node typeVersion 1", mutate: (n) => (n.typeVersion = 1), expect: /must be typeVersion 2/ },
+    {
+      name: "Crypto node typeVersion 1 with an inline secret",
+      mutate: (n) => {
+        n.typeVersion = 1;
+        n.parameters.secret = "inline-value";
+      },
+      expect: /inline secret field "secret"/,
+    },
+    {
+      name: "Crypto v2 node with an inline secret field",
+      mutate: (n) => (n.parameters.hmacSecret = "inline-value"),
+      expect: /inline secret field "hmacSecret"/,
+    },
+    { name: "Crypto node without credentials", mutate: (n) => delete n.credentials, expect: /must reference a Crypto credential/ },
+    {
+      name: "Crypto node with the wrong credential type key",
+      mutate: (n) => {
+        n.credentials = { cryptoV2: { name: "LendLoop n8n→Convex HMAC" } };
+      },
+      expect: /must reference a Crypto credential/,
+    },
+    {
+      name: "Crypto node credential without a name",
+      mutate: (n) => (n.credentials.crypto = {}),
+      expect: /must have a name|unexpected credential name/,
+    },
+  ];
+  for (const c of cryptoCases) {
+    it("fails on " + c.name, () => {
+      const wf = clean();
+      for (const n of wf.nodes.filter((x: { type: string }) => x.type === "n8n-nodes-base.crypto")) c.mutate(n);
+      expect(checkExportText(JSON.stringify(wf)).join("\n")).toMatch(c.expect);
+      const res = run(fixtureDir({ "request-notification.json": wf }));
+      expect(res.code).toBe(1);
+    });
+  }
+
+  it("passes Crypto v2 nodes that reference credentials by name only", () => {
+    const wf = clean();
+    const nodes = wf.nodes.filter((x: { type: string }) => x.type === "n8n-nodes-base.crypto");
+    expect(nodes.length).toBeGreaterThan(0);
+    for (const n of nodes) {
+      expect(n.typeVersion).toBe(2);
+      expect(Object.keys(n.credentials)).toEqual(["crypto"]);
+      expect(Object.keys(n.credentials.crypto)).toEqual(["name"]);
+    }
+    expect(checkExportText(JSON.stringify(wf))).toEqual([]);
+  });
+
   it("fails on invalid JSON", () => {
     expect(checkExportText("{ not json").join("\n")).toMatch(/invalid JSON/);
     const res = run(fixtureDir({ "broken.json": "{ not json" }));

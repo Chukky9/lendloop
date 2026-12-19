@@ -167,11 +167,15 @@ describe("n8n workflow files: structure", () => {
         for (const match of text.matchAll(/\$\('([^']+)'\)/g)) expect(names).toContain(match[1]);
       });
 
-      it("uses Crypto nodes with SHA256 hex and credentials referenced by name only", () => {
+      it("uses Crypto v2 nodes with SHA256 hex and credentials referenced by name only", () => {
         const cryptoNodes = wf.nodes.filter((n) => n.type === "n8n-nodes-base.crypto");
         expect(cryptoNodes.length).toBeGreaterThan(0);
         for (const n of cryptoNodes) {
           expect(n.parameters).toMatchObject({ action: "hmac", type: "SHA256", encoding: "hex", value: "={{ $json.canonical }}" });
+          expect(n.typeVersion).toBe(2);
+          expect(n.parameters).toMatchObject({ binaryData: false, dataPropertyName: "hmac" });
+          for (const field of ["secret", "hmacSecret"]) expect(n.parameters).not.toHaveProperty(field);
+          expect(Object.keys(n.credentials ?? {})).toEqual(["crypto"]);
           const cred = n.credentials?.crypto;
           expect(cred).toBeDefined();
           expect(Object.keys(cred ?? {})).toEqual(["name"]);

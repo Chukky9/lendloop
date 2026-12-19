@@ -127,6 +127,40 @@ function checkCredentials(creds, path, problems) {
   }
 }
 
+/**
+ * Crypto nodes must be version 2, which reads the HMAC secret from a Crypto credential
+ * ("Hmac Secret"). Version 1 keeps the secret as a plain node field, so it is rejected.
+ * Credential references must use the "crypto" key and a name only.
+ */
+const CRYPTO_SECRET_FIELDS = ["secret", "hmacSecret", "privateKey"];
+
+function checkCryptoNodes(data, problems) {
+  if (!Array.isArray(data.nodes)) return;
+  data.nodes.forEach((node, i) => {
+    if (node === null || typeof node !== "object" || node.type !== "n8n-nodes-base.crypto") return;
+    const where = "$.nodes[" + i + "] (" + node.name + ")";
+    if (typeof node.typeVersion !== "number" || node.typeVersion < 2) {
+      problems.push(where + ": Crypto node must be typeVersion 2 or later, which uses credentials");
+    }
+    const params = node.parameters && typeof node.parameters === "object" ? node.parameters : {};
+    for (const field of CRYPTO_SECRET_FIELDS) {
+      if (field in params) problems.push(where + ": inline secret field \"" + field + "\" in parameters");
+    }
+    const creds = node.credentials;
+    if (creds === null || typeof creds !== "object" || !("crypto" in creds)) {
+      problems.push(where + ": Crypto node must reference a Crypto credential");
+      return;
+    }
+    for (const key of Object.keys(creds)) {
+      if (key !== "crypto") problems.push(where + ": unexpected credential type \"" + key + "\"");
+    }
+    const ref = creds.crypto;
+    if (ref === null || typeof ref !== "object" || typeof ref.name !== "string" || ref.name === "") {
+      problems.push(where + ": Crypto credential reference must have a name");
+    }
+  });
+}
+
 /** Check one export's text. Returns a list of problems (empty when clean). */
 export function checkExportText(text) {
   const problems = [];
@@ -147,6 +181,7 @@ export function checkExportText(text) {
   }
   if (!Array.isArray(data.nodes)) problems.push("$.nodes: must be an array");
   walk(data, "$", problems);
+  checkCryptoNodes(data, problems);
   if (data.settings && data.settings.errorWorkflow !== undefined) {
     problems.push("$.settings.errorWorkflow: instance-specific error workflow reference");
   }

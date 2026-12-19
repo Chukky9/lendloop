@@ -41,7 +41,7 @@
       },
       "name": "HMAC (Convex to n8n)",
       "type": "n8n-nodes-base.crypto",
-      "typeVersion": 1,
+      "typeVersion": 2,
       "position": [
         440,
         300
@@ -219,7 +219,7 @@
       },
       "name": "HMAC (n8n to Convex)",
       "type": "n8n-nodes-base.crypto",
-      "typeVersion": 1,
+      "typeVersion": 2,
       "position": [
         1980,
         120

@@ -240,7 +240,7 @@ The workflows run on n8n Cloud, which provides a public https URL. Three workflo
 How signing works in the workflows:
 
 - A Code node builds the canonical string from §14. It never sees a secret.
-- A Crypto node (HMAC, SHA256, hex) signs or recomputes it. The secret comes from an n8n Crypto credential: "LendLoop Convex→n8n HMAC" holds `LENDLOOP_CONVEX_TO_N8N_SECRET` and verifies incoming Convex webhooks; "LendLoop n8n→Convex HMAC" holds `LENDLOOP_N8N_TO_CONVEX_SECRET` and signs calls to Convex.
+- A Crypto node (version 2; HMAC, SHA256, hex) signs or recomputes it. The secret comes from an n8n Crypto credential: "LendLoop Convex→n8n HMAC" holds `LENDLOOP_CONVEX_TO_N8N_SECRET` and verifies incoming Convex webhooks; "LendLoop n8n→Convex HMAC" holds `LENDLOOP_N8N_TO_CONVEX_SECRET` and signs calls to Convex.
 - The JSON files reference the credentials by name only. They contain no credential ids, secrets or instance URLs. The Convex site URL is the placeholder `https://your-deployment.convex.site` in a Config node and must be replaced after import.
 - Calls from n8n to Convex send the exact JSON body that was signed and time out after 10 seconds. Each has Retry On Fail on with Max Tries 3, so a call is tried at most 3 times, counting the first try. The wait between tries is 2000 ms for the status callback and the reminder write-back, and 5000 ms for the overdue fetch and the error report.
 - These retries cover network errors, timeouts and non-2xx responses. The reminder write-back does not use "never error", so a 4xx or 5xx is retried too. If it still fails after the third try, it goes to the node's error output, which feeds "Collect results" together with the success output. If any write-back failed, the run ends with Stop and Error, which starts the error workflow.
@@ -252,11 +252,11 @@ These files were written by hand in D2, because there was no instance access to 
 The n8n Cloud trial has no API access, so everything is done in the n8n UI.
 
 1. **Import.** In n8n, create a workflow and use **Import from File** to import `n8n/workflows/error-handler.json` first, then `request-notification.json` and `overdue-reminders.json`. Check that the names are "LendLoop – Error handler", "LendLoop – Request notification" and "LendLoop – Overdue reminders", and that each workflow's settings use the timezone Africa/Lagos.
-2. **Credentials.** Create two credentials of type **Crypto**:
+2. **Credentials.** Create two credentials of type **Crypto** and fill in the **Hmac Secret** field of each. The Crypto nodes are version 2, which reads the secret from this credential. Version 1 kept the secret as a node field and could not use credentials.
    - "LendLoop Convex→n8n HMAC": the **Hmac Secret** is the value of `LENDLOOP_CONVEX_TO_N8N_SECRET` on the Convex deployment.
    - "LendLoop n8n→Convex HMAC": the **Hmac Secret** is the value of `LENDLOOP_N8N_TO_CONVEX_SECRET` on the Convex deployment.
 
-   Open each Crypto node and select the credential with the matching name. "HMAC (Convex to n8n)" uses "LendLoop Convex→n8n HMAC". All other Crypto nodes use "LendLoop n8n→Convex HMAC".
+   Open each of the 5 Crypto nodes and select the credential with the matching name. If a node shows no credential selector, check that it is version 2. "HMAC (Convex to n8n)" uses "LendLoop Convex→n8n HMAC". All other Crypto nodes use "LendLoop n8n→Convex HMAC".
 3. **Convex URL.** Replace `https://your-deployment.convex.site` with your deployment's `.convex.site` URL. It is in the Config node of the request notification and overdue reminders workflows, and in "Summarize failure" in the error handler.
 4. **Error workflow.** In "LendLoop – Request notification" and "LendLoop – Overdue reminders", open **Settings** and set **Error workflow** to "LendLoop – Error handler".
 5. **Activate.** Publish (activate) the error handler first, then the other two. The production webhook URL of the request notification workflow is `<n8n base URL>/webhook/lendloop-request-events`.
@@ -271,7 +271,7 @@ The n8n Cloud trial has no API access, so everything is done in the n8n UI.
 
 Checked offline (these run in `npm run test` and `npm run check:n8n`):
 
-- The three exports parse, have a sound structure, and contain no secrets, credential ids, workflow ids or instance URLs.
+- The three exports parse, have a sound structure, and contain no secrets, credential ids, workflow ids or instance URLs. All 5 Crypto nodes are version 2 and reference their credential by name only.
 - The n8n signing recipe matches `convex/lib/hmac.ts` in both directions: a Convex-signed webhook passes the workflow's signature check, and every request n8n signs is accepted by `verifyRequest` with the expected idempotency key.
 - Tampered bodies, the wrong secret, stale timestamps and missing headers fail the workflow's signature check.
 - Duplicate detection keeps the last 500 keys, and failed reminder write-backs are counted.
@@ -287,6 +287,7 @@ The following checks need the live n8n Cloud instance and a Convex deployment. *
 - [ ] Replay a reminder write-back with `node scripts/sign-request.mjs POST /integrations/reminders ...` using the same loan and date; the second call is a duplicate.
 - [ ] Force a failure: set the Config URL to a wrong Convex URL and run the overdue workflow. The write-backs fail after retries, the run fails, and the error workflow writes an `error_report` row to `automationLogs`.
 - [ ] Stop n8n (or unpublish the webhook) and trigger an event. Convex retries on its schedule and ends with `failed`, with an automation log and audit row.
+- [ ] Check that all 5 Crypto nodes are version 2 and show the expected credential.
 - [ ] Export the workflows from n8n again, scrub them, and run `npm run check:n8n`.
 
 
