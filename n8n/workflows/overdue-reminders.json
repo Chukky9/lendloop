@@ -1,0 +1,488 @@
+{
+  "name": "LendLoop – Overdue reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "name": "Daily 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Convex site URL is not secret; replace the placeholder after import.\nreturn [{ json: { convexSiteUrl: 'https://your-deployment.convex.site', today: new Date().toISOString().slice(0, 10) } }];\n"
+      },
+      "name": "Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Canonical string from docs/PLAN.md section 14. No secrets here; the Crypto node holds the key.\nconst canonicalString = (method, pathWithQuery, timestamp, idempotencyKey, rawBody) =>\n  ['v1', method.toUpperCase(), pathWithQuery, timestamp, idempotencyKey, rawBody].join('\\n');\nconst nowSeconds = () => String(Math.floor(Date.now() / 1000));\n\nconst { today } = $input.first().json;\nconst timestamp = nowSeconds();\nconst idempotencyKey = `overdue:${today}:${$execution.id}`;\nconst canonical = canonicalString('GET', '/integrations/loans/overdue', timestamp, idempotencyKey, '');\nreturn [{ json: { timestamp, idempotencyKey, canonical } }];\n"
+      },
+      "name": "Build GET canonical",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "binaryData": false,
+        "value": "={{ $json.canonical }}",
+        "dataPropertyName": "hmac",
+        "encoding": "hex"
+      },
+      "name": "HMAC GET",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        660,
+        300
+      ],
+      "credentials": {
+        "crypto": {
+          "name": "LendLoop n8n→Convex HMAC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/integrations/loans/overdue",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-lendloop-idempotency-key",
+              "value": "={{ $json.idempotencyKey }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ 'v1=' + $json.hmac }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "name": "GET overdue loans",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst res = $input.first().json;\nconst statusCode = Number(res.statusCode ?? 0);\nif (statusCode !== 200) {\n  throw new Error(`Fetching overdue loans failed with HTTP ${statusCode}`);\n}\nconst loans = Array.isArray(res.body?.loans) ? res.body.loans : [];\nreturn [{ json: { loans, count: loans.length } }];\n"
+      },
+      "name": "Check overdue response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "Any overdue loans?-cond",
+              "leftValue": "={{ $json.count > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Any overdue loans?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "loans",
+        "options": {}
+      },
+      "name": "Split loans",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nreturn $input.all().map((item) => {\n  const loan = item.json;\n  const message = `Hi ${loan.borrowerName || 'there'}, ${loan.toolName} was due on ${loan.dueDate} (${loan.daysOverdue} days ago). Please return it.`;\n  // Mock reminder: the execution log is the record of the reminder.\n  console.log(JSON.stringify({ event: 'reminder.mock', loanId: loan.loanId, message }));\n  return { json: { ...loan, message } };\n});\n"
+      },
+      "name": "Mock reminder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Canonical string from docs/PLAN.md section 14. No secrets here; the Crypto node holds the key.\nconst canonicalString = (method, pathWithQuery, timestamp, idempotencyKey, rawBody) =>\n  ['v1', method.toUpperCase(), pathWithQuery, timestamp, idempotencyKey, rawBody].join('\\n');\nconst nowSeconds = () => String(Math.floor(Date.now() / 1000));\n\nconst today = $('Config').first().json.today;\nreturn $input.all().map((item) => {\n  const loanId = item.json.loanId;\n  const rawBody = JSON.stringify({ loanId, reminderDate: today, status: 'sent' });\n  const timestamp = nowSeconds();\n  const idempotencyKey = `reminder:${loanId}:${today}`;\n  const canonical = canonicalString('POST', '/integrations/reminders', timestamp, idempotencyKey, rawBody);\n  return { json: { loanId, rawBody, timestamp, idempotencyKey, canonical } };\n});\n"
+      },
+      "name": "Build reminder canonical",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "binaryData": false,
+        "value": "={{ $json.canonical }}",
+        "dataPropertyName": "hmac",
+        "encoding": "hex"
+      },
+      "name": "HMAC reminder",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        200
+      ],
+      "credentials": {
+        "crypto": {
+          "name": "LendLoop n8n→Convex HMAC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/integrations/reminders",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-lendloop-idempotency-key",
+              "value": "={{ $json.idempotencyKey }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ 'v1=' + $json.hmac }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $('Build reminder canonical').item.json.rawBody }}"
+      },
+      "name": "POST reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Both outputs of POST reminder feed this node: successes on output 0, failures (after retries) on the error output.\nconst results = $input.all().map((i) => i.json);\nconst failed = results.filter((r) => r.error !== undefined || Number(r.statusCode ?? 0) >= 300);\nreturn [{ json: { total: results.length, failed: failed.length } }];\n"
+      },
+      "name": "Collect results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "Any failures?-cond",
+              "leftValue": "={{ $json.failed > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Any failures?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2860,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ `${$json.failed} of ${$json.total} reminder write-backs failed` }}"
+      },
+      "name": "Stop and Error",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        3080,
+        120
+      ]
+    }
+  ],
+  "connections": {
+    "Daily 08:00": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Build GET canonical",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build GET canonical": {
+      "main": [
+        [
+          {
+            "node": "HMAC GET",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HMAC GET": {
+      "main": [
+        [
+          {
+            "node": "GET overdue loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET overdue loans": {
+      "main": [
+        [
+          {
+            "node": "Check overdue response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check overdue response": {
+      "main": [
+        [
+          {
+            "node": "Any overdue loans?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any overdue loans?": {
+      "main": [
+        [
+          {
+            "node": "Split loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split loans": {
+      "main": [
+        [
+          {
+            "node": "Mock reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mock reminder": {
+      "main": [
+        [
+          {
+            "node": "Build reminder canonical",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build reminder canonical": {
+      "main": [
+        [
+          {
+            "node": "HMAC reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HMAC reminder": {
+      "main": [
+        [
+          {
+            "node": "POST reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST reminder": {
+      "main": [
+        [
+          {
+            "node": "Collect results",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Collect results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect results": {
+      "main": [
+        [
+          {
+            "node": "Any failures?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any failures?": {
+      "main": [
+        [
+          {
+            "node": "Stop and Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Lagos"
+  },
+  "pinData": {}
+}

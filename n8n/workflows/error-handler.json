@@ -1,0 +1,185 @@
+{
+  "name": "LendLoop – Error handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst e = $input.first().json;\nconst execution = e.execution ?? {};\nconst message = String(execution.error?.message ?? e.trigger?.error?.message ?? 'unknown error').slice(0, 200);\nreturn [{ json: {\n  convexSiteUrl: 'https://your-deployment.convex.site',\n  workflow: String(e.workflow?.name ?? 'unknown workflow').slice(0, 200),\n  executionId: String(execution.id ?? 'unknown').slice(0, 200),\n  lastNode: String(execution.lastNodeExecuted ?? ''),\n  detail: message,\n} }];\n"
+      },
+      "name": "Summarize failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "Config-0",
+              "name": "convexSiteUrl",
+              "value": "={{ $json.convexSiteUrl }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Canonical string from docs/PLAN.md section 14. No secrets here; the Crypto node holds the key.\nconst canonicalString = (method, pathWithQuery, timestamp, idempotencyKey, rawBody) =>\n  ['v1', method.toUpperCase(), pathWithQuery, timestamp, idempotencyKey, rawBody].join('\\n');\nconst nowSeconds = () => String(Math.floor(Date.now() / 1000));\n\nconst d = $('Summarize failure').first().json;\n// Run key parts are percent-encoded (docs/PLAN.md section 9.8), matching convex/lib/idempotency.ts.\nconst detail = `${d.lastNode ? d.lastNode + ': ' : ''}${d.detail}`.slice(0, 200);\nconst rawBody = JSON.stringify({ kind: 'error_report', status: 'failed', workflow: d.workflow, executionId: d.executionId, detail });\nconst timestamp = nowSeconds();\nconst idempotencyKey = `run:${encodeURIComponent(d.workflow)}:${encodeURIComponent(d.executionId)}`;\nconst canonical = canonicalString('POST', '/integrations/events/status', timestamp, idempotencyKey, rawBody);\nreturn [{ json: { ...d, rawBody, timestamp, idempotencyKey, canonical } }];\n"
+      },
+      "name": "Build error report canonical",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "binaryData": false,
+        "value": "={{ $json.canonical }}",
+        "dataPropertyName": "hmac",
+        "encoding": "hex"
+      },
+      "name": "HMAC (n8n to Convex)",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        880,
+        300
+      ],
+      "credentials": {
+        "crypto": {
+          "name": "LendLoop n8n→Convex HMAC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/integrations/events/status",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-lendloop-idempotency-key",
+              "value": "={{ $json.idempotencyKey }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ 'v1=' + $json.hmac }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $('Build error report canonical').first().json.rawBody }}"
+      },
+      "name": "Report failure to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Summarize failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize failure": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Build error report canonical",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build error report canonical": {
+      "main": [
+        [
+          {
+            "node": "HMAC (n8n to Convex)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HMAC (n8n to Convex)": {
+      "main": [
+        [
+          {
+            "node": "Report failure to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Lagos"
+  },
+  "pinData": {}
+}

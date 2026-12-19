@@ -963,43 +963,43 @@ Stored in `n8n/workflows/`. Names prefixed "LendLoop – ". Each workflow sets *
 
 ### 15.1 LendLoop – Request notification (`request-notification.json`)
 1. **Webhook** — POST, path `lendloop-request-events`, Options: **Raw Body = on**, Respond: **Using 'Respond to Webhook' Node**.
-2. **Code: Build canonical string** — read raw body from binary (`await this.helpers.getBinaryDataBuffer(0, 'data')` → toString utf8; fallback: if raw body arrives base64 in `binary.data.data`, decode it), read headers, output `canonical`, parsed `payload`, received signature/timestamp/key.
+2. **Code: Build canonical string** — read the raw body from binary: through `await this.helpers.getBinaryDataBuffer(0, 'data')` when n8n stores the binary data (`binary.data.id` is set), otherwise decode the base64 in `binary.data.data`; convert to utf8. There is no fallback to the parsed `body`, so a request without raw binary data gets an empty body and fails the signature check. Read headers, output `canonical`, the raw body text, received signature/timestamp/key.
 3. **Crypto: HMAC** — action Hmac, SHA256, HEX, value `{{ $json.canonical }}`, credential "LendLoop Convex→n8n HMAC".
 4. **IF: signature valid** — compare `'v1=' + hmac` with received signature AND timestamp within 300 s.
    - false → **Respond 401** `{ "error": "unauthorized" }`.
    - true → continue.
-5. **IF: duplicate?** — check static workflow data `$getWorkflowStaticData('global')` for the idempotency key (keep last 500 keys). Duplicate → Respond 200 `{ ok: true, duplicate: true }`.
-6. **Set: Minimal notification** — recipient display name, tool name, event type, dates. Compose message text.
-7. **Mock notify** — no-op logging step (the execution log is the mock notification). Optionally a Discord/Slack node later.
+5. **Code: Check duplicate** + **IF: duplicate?** — the Code node checks static workflow data `$getWorkflowStaticData('global')` for the incoming idempotency key. Duplicate → Respond 200 `{ ok: true, duplicate: true }`. The key is not stored here; a **Remember key** Code node stores it after the status callback succeeds (step 11), keeping the last 500 keys, so a delivery whose callback failed is processed again on retry.
+6. **Code: Mock notify** — parse the raw body, use only recipient display name, tool name, event type and dates, and compose the message text.
+7. The same node logs the message as JSON with `console.log` (the execution log is the mock notification). Optionally a Discord/Slack node later.
 8. **Code/Set: Build status callback canonical** — body `{ eventId, kind: "request_notification", status: "sent" }`, key `status:{eventId}:sent`.
 9. **Crypto: HMAC** — credential "LendLoop n8n→Convex HMAC".
 10. **HTTP Request: Report status to Convex** — POST `{{ $('Config').item.json.convexSiteUrl }}/integrations/events/status`; Retry On Fail: on, Max Tries 3, Wait 2000 ms; Timeout 10000 ms. Base URL from a **Config** Set node at the start (not secret) — or from a credential if preferred.
-11. **Respond 200** `{ ok: true }`.
+11. **Code: Remember key** stores the incoming idempotency key in static workflow data (last 500 keys), then **Respond 200** `{ ok: true }`. **Config** (Set) with `convexSiteUrl` sits before step 6.
 
 ### 15.2 LendLoop – Overdue reminders (`overdue-reminders.json`)
 1. **Schedule Trigger** — Days: every 1 day, at 08:00.
-2. **Config** (Set) — `convexSiteUrl`, `today`.
-3. **Set: canonical for GET** — empty body, key `overdue:{today}:{{$execution.id}}`.
+2. **Config** (Code) — outputs `convexSiteUrl` and `today` (UTC date, `YYYY-MM-DD`, matching Convex).
+3. **Code: Build GET canonical** — empty body, key `overdue:{today}:{{$execution.id}}`.
 4. **Crypto: HMAC** (n8n→Convex credential).
-5. **HTTP Request: GET overdue** — Retry On Fail 3 × 5000 ms; Include response status.
-6. **IF: any loans** — empty → log "no overdue loans", end.
-7. **Split Out / Loop Over Items** — one item per loan.
+5. **HTTP Request: GET overdue** — Retry On Fail 3 × 5000 ms; Include response status. **Code: Check overdue response** throws if the status is not 200, so the run fails and the error workflow runs.
+6. **IF: any loans** — a 200 with no `loans` field counts as no loans. No loans → end.
+7. **Split Out** — one item per loan. All loans are processed as a batch, without Loop Over Items.
 8. **Mock reminder** — log message to borrower (minimal fields).
-9. **Set: canonical for POST reminder** — body `{ loanId, reminderDate, status: "sent" }`, key `reminder:{loanId}:{today}`.
+9. **Code: Build reminder canonical** — body `{ loanId, reminderDate, status: "sent" }`, key `reminder:{loanId}:{today}`.
 10. **Crypto: HMAC**.
-11. **HTTP Request: POST /integrations/reminders** — Retry On Fail 3 × 2000 ms; On Error: Continue (error output) → collect failures.
-12. **After loop: IF failures** → **Stop and Error** (triggers error workflow) so failures are visible.
+11. **HTTP Request: POST /integrations/reminders** — Retry On Fail 3 × 2000 ms; On Error: Continue (error output). Without "never error", 4xx and 5xx responses throw and are retried like network errors. After the last try, a failed write-back goes to the error output. Both the success output and the error output connect to **Code: Collect results**, which counts items with an `error` field or `statusCode >= 300` as failed.
+12. **IF: any failures** → **Stop and Error** (triggers error workflow) so failures are visible.
 
 ### 15.3 LendLoop – Error handler (`error-handler.json`)
 1. **Error Trigger**.
-2. **Set: minimal failure summary** — workflow name, execution id/url, last node, error message (truncate 200 chars).
-3. **Set: canonical** + **Crypto HMAC** (n8n→Convex), key `run:{encodeURIComponent(workflow)}:{encodeURIComponent(executionId)}` (percent-encoded parts, matching `convex/lib/idempotency.ts`; see §9.8).
+2. **Code: Summarize failure** — workflow name, execution id/url, last node, error message (truncate 200 chars).
+3. **Code: Build error report canonical** + **Crypto HMAC** (n8n→Convex), key `run:{encodeURIComponent(workflow)}:{encodeURIComponent(executionId)}` (percent-encoded parts, matching `convex/lib/idempotency.ts`; see §9.8).
 4. **HTTP Request: POST /integrations/events/status** with `kind: "error_report"`; Retry On Fail 3 × 5000 ms.
 5. Optional: log.
 
 ### 15.4 n8n Cloud
 
-No local n8n stack. Workflows are built and published in the n8n Cloud instance (D2) and exported to `n8n/workflows/` (D3). The Convex → n8n URL is `N8N_WEBHOOK_BASE_URL`; signing secrets live in Convex env vars and n8n credentials, never in exported JSON.
+No local n8n stack. An n8n Cloud trial exists but has no API access, so the workflow definitions are written by hand in `n8n/workflows/` and checked offline by `tests/n8nWorkflows.test.ts` (D2). They are imported into n8n Cloud and re-exported, scrubbed, in D3. The Convex → n8n URL is `N8N_WEBHOOK_BASE_URL`; signing secrets live in Convex env vars and n8n credentials, never in exported JSON.
 
 ## 16. Environment variables
 
@@ -1248,6 +1248,7 @@ rg -n -i "secret|key" --glob '!package-lock.json' . | rg -v 'example|PLAN|README
 #### D2 — n8n workflows
 **Scope:** Build the three workflows in §15 in n8n, configure credentials, set error workflow, test runs.
 **Files:** n8n instance configuration; notes in README draft.
+**Status (offline):** there is now an n8n Cloud trial, but the trial has no API access, so the three workflows are written as importable JSON in `n8n/workflows/` (`request-notification.json`, `overdue-reminders.json`, `error-handler.json`). Credentials are referenced by name only, the Convex site URL is the placeholder `https://your-deployment.convex.site`, and the error workflow is selected after import because its reference is an instance id. `tests/n8nWorkflows.test.ts` parses the files, checks their structure, checks that no secrets or ids are present, runs the Code nodes with stand-ins for the n8n globals, and checks that the signatures they produce verify with `convex/lib/hmac.ts` in both directions. Importing through the n8n UI, creating and selecting the credentials, linking the error workflow and the live runs (N8N-1..9 demonstrated on the instance) are still open.
 **Acceptance:** N8N-1..9 demonstrated: signed verification both ways, mock notifications, daily overdue fetch + reminder + idempotent write-back, retries, error workflow records failures in Convex.
 **Reviewer verifies:** execution logs / Convex `automationLogs` and `integrationEvents` states; replay tests.
 

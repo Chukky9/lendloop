@@ -1,0 +1,455 @@
+{
+  "name": "LendLoop – Request notification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-request-events",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Canonical string from docs/PLAN.md section 14. No secrets here; the Crypto node holds the key.\nconst canonicalString = (method, pathWithQuery, timestamp, idempotencyKey, rawBody) =>\n  ['v1', method.toUpperCase(), pathWithQuery, timestamp, idempotencyKey, rawBody].join('\\n');\nconst nowSeconds = () => String(Math.floor(Date.now() / 1000));\n\nconst item = $input.first();\nconst headers = item.json.headers ?? {};\n// Raw Body is enabled on the Webhook node, so the exact bytes arrive as binary.\n// Use the binary helper when the data is stored by n8n; otherwise it is inline base64.\nlet rawBody = '';\nconst binary = item.binary ? item.binary.data : undefined;\nif (binary) {\n  if (binary.id && this.helpers.getBinaryDataBuffer) {\n    const buffer = await this.helpers.getBinaryDataBuffer(0, 'data');\n    rawBody = buffer.toString('utf8');\n  } else if (typeof binary.data === 'string') {\n    rawBody = Buffer.from(binary.data, 'base64').toString('utf8');\n  }\n}\nconst timestamp = String(headers['x-lendloop-timestamp'] ?? '');\nconst idempotencyKey = String(headers['x-lendloop-idempotency-key'] ?? '');\nconst signature = String(headers['x-lendloop-signature'] ?? '');\nconst canonical = canonicalString('POST', '/webhook/lendloop-request-events', timestamp, idempotencyKey, rawBody);\nreturn [{ json: { canonical, rawBody, timestamp, idempotencyKey, signature, nowSeconds: Number(nowSeconds()) } }];\n"
+      },
+      "name": "Build canonical string",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "binaryData": false,
+        "value": "={{ $json.canonical }}",
+        "dataPropertyName": "hmac",
+        "encoding": "hex"
+      },
+      "name": "HMAC (Convex to n8n)",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        440,
+        300
+      ],
+      "credentials": {
+        "crypto": {
+          "name": "LendLoop Convex→n8n HMAC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "Signature valid?-cond",
+              "leftValue": "={{ ('v1=' + $json.hmac) === $('Build canonical string').first().json.signature && /^\\d{1,12}$/.test($('Build canonical string').first().json.timestamp) && Math.abs($('Build canonical string').first().json.nowSeconds - Number($('Build canonical string').first().json.timestamp)) <= 300 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"error\": \"unauthorized\" }",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst data = $input.first().json;\nconst store = $getWorkflowStaticData('global');\nconst seen = Array.isArray(store.seenKeys) ? store.seenKeys : [];\nreturn [{ json: { ...data, duplicate: seen.includes(data.idempotencyKey) } }];\n"
+      },
+      "name": "Check duplicate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "Duplicate?-cond",
+              "leftValue": "={{ $json.duplicate }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Duplicate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": true, \"duplicate\": true }",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "name": "Respond duplicate",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "Config-0",
+              "name": "convexSiteUrl",
+              "value": "https://your-deployment.convex.site",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1320,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst data = $('Build canonical string').first().json;\nlet payload = {};\ntry { payload = JSON.parse(data.rawBody); } catch { payload = {}; }\nconst recipient = payload.recipient ?? {};\nconst who = recipient.displayName || 'there';\nconst tool = payload.toolName || 'a tool';\nconst dates = payload.startDate === payload.endDate ? payload.startDate : `${payload.startDate} to ${payload.endDate}`;\nconst messages = {\n  'request.created': `Hi ${who}, there is a new request to borrow ${tool} (${dates}).`,\n  'request.approved': `Hi ${who}, your request to borrow ${tool} (${dates}) was approved.`,\n  'request.declined': `Hi ${who}, your request to borrow ${tool} (${dates}) was declined.`,\n  'request.cancelled': `Hi ${who}, a request to borrow ${tool} (${dates}) was cancelled.`,\n  'loan.returned': `Hi ${who}, ${tool} was marked as returned.`,\n};\nconst message = messages[payload.eventType] ?? `Hi ${who}, there is an update about ${tool}.`;\n// Mock notification: the execution log is the record of the notification.\nconsole.log(JSON.stringify({ event: 'notification.mock', eventId: payload.eventId, eventType: payload.eventType, recipientRole: recipient.role, message }));\nreturn [{ json: { eventId: payload.eventId, eventType: payload.eventType, idempotencyKey: data.idempotencyKey, message } }];\n"
+      },
+      "name": "Mock notify",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Canonical string from docs/PLAN.md section 14. No secrets here; the Crypto node holds the key.\nconst canonicalString = (method, pathWithQuery, timestamp, idempotencyKey, rawBody) =>\n  ['v1', method.toUpperCase(), pathWithQuery, timestamp, idempotencyKey, rawBody].join('\\n');\nconst nowSeconds = () => String(Math.floor(Date.now() / 1000));\n\nconst data = $input.first().json;\nconst status = 'sent';\nconst rawBody = JSON.stringify({ eventId: data.eventId, kind: 'request_notification', status, detail: 'mock notification logged' });\nconst timestamp = nowSeconds();\nconst idempotencyKey = `status:${data.eventId}:${status}`;\nconst canonical = canonicalString('POST', '/integrations/events/status', timestamp, idempotencyKey, rawBody);\nreturn [{ json: { ...data, rawBody, timestamp, idempotencyKey, canonical } }];\n"
+      },
+      "name": "Build status callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "binaryData": false,
+        "value": "={{ $json.canonical }}",
+        "dataPropertyName": "hmac",
+        "encoding": "hex"
+      },
+      "name": "HMAC (n8n to Convex)",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        120
+      ],
+      "credentials": {
+        "crypto": {
+          "name": "LendLoop n8n→Convex HMAC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.convexSiteUrl }}/integrations/events/status",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-lendloop-idempotency-key",
+              "value": "={{ $json.idempotencyKey }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ 'v1=' + $json.hmac }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $('Build status callback').first().json.rawBody }}"
+      },
+      "name": "Report status to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        120
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst incomingKey = $('Build canonical string').first().json.idempotencyKey;\nconst store = $getWorkflowStaticData('global');\nconst seen = Array.isArray(store.seenKeys) ? store.seenKeys : [];\nif (!seen.includes(incomingKey)) seen.push(incomingKey);\nstore.seenKeys = seen.slice(-500);\nreturn [{ json: { ok: true, duplicate: false } }];\n"
+      },
+      "name": "Remember key",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        120
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Build canonical string",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build canonical string": {
+      "main": [
+        [
+          {
+            "node": "HMAC (Convex to n8n)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HMAC (Convex to n8n)": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Check duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check duplicate": {
+      "main": [
+        [
+          {
+            "node": "Duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicate?": {
+      "main": [
+        [
+          {
+            "node": "Respond duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Mock notify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mock notify": {
+      "main": [
+        [
+          {
+            "node": "Build status callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build status callback": {
+      "main": [
+        [
+          {
+            "node": "HMAC (n8n to Convex)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HMAC (n8n to Convex)": {
+      "main": [
+        [
+          {
+            "node": "Report status to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report status to Convex": {
+      "main": [
+        [
+          {
+            "node": "Remember key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember key": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Lagos"
+  },
+  "pinData": {}
+}

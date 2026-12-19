@@ -2,7 +2,7 @@
 
 Borrow what you need. Lend what you don't.
 
-LendLoop is a small tool-lending board for neighbours. Signed-in members list tools they own, other members ask to borrow them for a date range, and the owner approves or declines. Admins can see every loan, remove any listing and mark reliable lenders as Trusted Lenders. Every state change writes an audit row. Notification and reminder delivery is designed around n8n; the Convex side of that integration (signed HTTP endpoints, an outbox and an automation activity log) is built, and the n8n workflows themselves come later (see [n8n workflows (coming in the next update)](#n8n-workflows-coming-in-the-next-update)).
+LendLoop is a small tool-lending board for neighbours. Signed-in members list tools they own, other members ask to borrow them for a date range, and the owner approves or declines. Admins can see every loan, remove any listing and mark reliable lenders as Trusted Lenders. Every state change writes an audit row. Notification and reminder delivery is designed around n8n; the Convex side of that integration (signed HTTP endpoints, an outbox, signed delivery and an automation activity log) is built, and the n8n workflows are defined in the repository but not yet imported into n8n Cloud (see [n8n workflows](#n8n-workflows)).
 
 ## Contents
 
@@ -14,7 +14,7 @@ LendLoop is a small tool-lending board for neighbours. Signed-in members list to
 6. [Seed data and admin bootstrap](#seed-data-and-admin-bootstrap)
 7. [Roles and permissions](#roles-and-permissions)
 8. [Business rules](#business-rules)
-9. [n8n workflows (coming in the next update)](#n8n-workflows-coming-in-the-next-update)
+9. [n8n workflows](#n8n-workflows)
 10. [Integration security: HMAC scheme](#integration-security-hmac-scheme)
 11. [Security and data minimization](#security-and-data-minimization)
 12. [Audit log and logging](#audit-log-and-logging)
@@ -82,7 +82,7 @@ flowchart LR
     ACT[dispatch action<br/>signed POST to n8n]
     HTTP[HTTP actions in convex/http.ts<br/>HMAC verified]
   end
-  N8N[n8n Cloud<br/>workflows coming later]
+  N8N[n8n Cloud<br/>workflows]
 
   UI -- session --> CL
   UI -- queries/mutations with JWT --> Q
@@ -96,7 +96,7 @@ flowchart LR
 - The Next.js app renders the UI. `ClerkProvider` wraps `ConvexProviderWithClerk`, so every Convex call carries the Clerk token.
 - Convex is the backend and the security boundary. Every query and mutation checks the caller (`convex/lib/authz.ts`) and reads through indexes. `proxy.ts` runs Clerk's middleware but does no authorization.
 - `EnsureUser` calls `users.ensureCurrent` once Convex auth is ready, which creates or syncs the caller's `users` row.
-- **Request lifecycle:** a borrower creates a request → the lender approves it → a loan is created → either party marks it returned. On each transition the mutation writes an `integrationEvents` outbox row and schedules `internal.integrations.dispatch.dispatchEvent` in the same transaction. The dispatch action signs the payload and POSTs it to `${N8N_WEBHOOK_BASE_URL}${N8N_REQUEST_EVENTS_PATH}`, then records the result (see [n8n workflows](#n8n-workflows-coming-in-the-next-update)).
+- **Request lifecycle:** a borrower creates a request → the lender approves it → a loan is created → either party marks it returned. On each transition the mutation writes an `integrationEvents` outbox row and schedules `internal.integrations.dispatch.dispatchEvent` in the same transaction. The dispatch action signs the payload and POSTs it to `${N8N_WEBHOOK_BASE_URL}${N8N_REQUEST_EVENTS_PATH}`, then records the result (see [n8n workflows](#n8n-workflows)).
 - HTTP actions on `https://<deployment>.convex.site` accept HMAC-signed calls from the automation side and write to `automationLogs`, `loans` and `integrationEvents`.
 
 ## Getting started
@@ -227,9 +227,26 @@ The UI hides controls a user cannot use, but that is only for convenience. Every
 - A loan is overdue when it is active and its due date is before today (UTC).
 - Notification events are queued for: request created (to the lender), approved, declined and auto-declined (to the borrower), cancelled (to the lender), and loan returned (to the other party).
 
-## n8n workflows (coming in the next update)
+## n8n workflows
 
-The workflows run on n8n Cloud, which provides a public https URL. The workflows themselves are added in a later phase.
+The workflows run on n8n Cloud, which provides a public https URL. Three workflow definitions are in `n8n/workflows/`:
+
+| File | Trigger | What it does |
+| --- | --- | --- |
+| `request-notification.json` | Webhook `POST /webhook/lendloop-request-events` | Checks the signature and timestamp of the event Convex sends, answers 401 if invalid, and answers 200 `{ ok: true, duplicate: true }` if the idempotency key was already handled. Otherwise it logs a mock notification built from the recipient display name, tool name, event type and dates, reports `sent` to `POST /integrations/events/status`, and answers 200 `{ ok: true }`. |
+| `overdue-reminders.json` | Schedule, daily at 08:00 (Africa/Lagos) | Calls `GET /integrations/loans/overdue`, logs a mock reminder for each loan, and writes each reminder back with `POST /integrations/reminders`. Write-backs that still fail after retries are collected, and the run ends with Stop and Error so the error workflow runs. |
+| `error-handler.json` | Error Trigger | Sends a short failure summary (workflow name, execution id, last node, error message cut to 200 characters) to `POST /integrations/events/status` with `kind: "error_report"`. |
+
+How signing works in the workflows:
+
+- A Code node builds the canonical string from §14. It never sees a secret.
+- A Crypto node (HMAC, SHA256, hex) signs or recomputes it. The secret comes from an n8n Crypto credential: "LendLoop Convex→n8n HMAC" holds `LENDLOOP_CONVEX_TO_N8N_SECRET` and verifies incoming Convex webhooks; "LendLoop n8n→Convex HMAC" holds `LENDLOOP_N8N_TO_CONVEX_SECRET` and signs calls to Convex.
+- The JSON files reference the credentials by name only. They contain no credential ids, secrets or instance URLs. The Convex site URL is the placeholder `https://your-deployment.convex.site` in a Config node and must be replaced after import.
+- Calls from n8n to Convex send the exact JSON body that was signed and time out after 10 seconds. Each has Retry On Fail on with Max Tries 3, so a call is tried at most 3 times, counting the first try. The wait between tries is 2000 ms for the status callback and the reminder write-back, and 5000 ms for the overdue fetch and the error report.
+- These retries cover network errors, timeouts and non-2xx responses. The reminder write-back does not use "never error", so a 4xx or 5xx is retried too. If it still fails after the third try, it goes to the node's error output, which feeds "Collect results" together with the success output. If any write-back failed, the run ends with Stop and Error, which starts the error workflow.
+
+These files were written by hand and checked offline by `tests/n8nWorkflows.test.ts`. They have not been imported into n8n Cloud yet. After import, create the two Crypto credentials, select them on the Crypto nodes, replace the Convex site URL, and set **Settings → Error workflow** to "LendLoop – Error handler" on the other two workflows. The error workflow reference is an instance-specific id, so it is not in the JSON.
+
 
 What works now: every trigger point writes an `integrationEvents` row and schedules `internal.integrations.dispatch.dispatchEvent`. That action:
 
@@ -239,9 +256,9 @@ What works now: every trigger point writes an `integrationEvents` row and schedu
 - On 408, 429, 5xx, a timeout or a network error, retries after 30 s, 2 min, 10 min and 30 min, up to 5 attempts in total, then marks it `failed`.
 - Writes an automation log and an audit row when the event reaches a final status, and never overwrites a status that n8n already reported.
 
-Until the workflows exist, deliveries to n8n Cloud will usually get a 404 (no published webhook), so events end up `failed`.
+Until the workflows are imported and published on n8n Cloud, deliveries will usually get a 404 (no published webhook), so events end up `failed`.
 
-- TODO(n8n)[D2]: the n8n Cloud workflows (request notification, daily overdue reminders, error handler) and their credentials.
+- TODO(n8n)[D2]: import the workflows into n8n Cloud, create their credentials, set the error workflow and run live tests.
 - TODO(n8n)[D3]: workflow exports and end-to-end checks.
 
 ## Integration security: HMAC scheme
@@ -359,16 +376,17 @@ convex/lib/          Authz, audit, logging, dates, validation, HMAC, idempotency
 lib/                 Client helpers: error mapping, labels, date formatting, mutation hook
 shared/constants.ts  Single source of truth for roles, categories, statuses, limits and HMAC settings
 scripts/             sign-request.mjs for manual endpoint testing
+n8n/workflows/       n8n workflow definitions (request notification, overdue reminders, error handler)
 tests/               vitest + convex-test suites
 docs/                PLAN.md, WORKFLOW.md, PRODUCTION.md
 ```
 
 ## Known limitations
 
-- The n8n workflows are not built yet, so delivered events are not processed and notifications are not sent.
+- The n8n workflows are defined in `n8n/workflows/` but not imported or published on n8n Cloud yet, so delivered events are not processed and notifications are not sent.
 - The overdue endpoint reads at most 10 pages of 100 active overdue loans. If most of them were already reminded today, it can return fewer loans than `limit`, even when more eligible loans exist further on.
 - List queries return at most 50 rows, and there is no "load more". The admin loans, listings and users lists return up to 200 rows; the admin audit log query returns up to 50.
 - Dates are UTC calendar days for everyone; there are no per-user time zones.
 - User rows are created and synced on sign-in. Deleting or renaming a user in Clerk is not pushed to Convex until their next sign-in, and never for deletions.
-- The n8n side cannot do a constant-time signature comparison with its built-in nodes (relevant once n8n verifies outbound webhooks).
+- The request notification workflow compares signatures with an n8n expression (`===`), which is not constant time. n8n's built-in nodes cannot compare in constant time.
 ```
